@@ -1,0 +1,128 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "torch": "2.5.1+cu121",
+  "prompt": 64,
+  "new_tokens": 128,
+  "records": [
+    {
+      "model": "HuggingFaceTB/SmolLM2-135M",
+      "weights": "bf16",
+      "backend": "cuBLAS",
+      "generate_tok_s": 43.001361281594676,
+      "graph_tok_s": 307.45327676959766,
+      "graph_speedup": 7.149849856060091,
+      "prefix_equal_to_generate": 128,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "HuggingFaceTB/SmolLM2-135M",
+      "weights": "int4-g64",
+      "backend": "fused Triton",
+      "generate_tok_s": 23.028331883141966,
+      "graph_tok_s": 264.021144673964,
+      "graph_speedup": 11.465057304790813,
+      "prefix_equal_to_generate": 128,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "HuggingFaceTB/SmolLM2-135M",
+      "weights": "nf4-g64",
+      "backend": "fused Triton",
+      "generate_tok_s": 23.007505051224122,
+      "graph_tok_s": 262.3486230991326,
+      "graph_speedup": 11.402741084486877,
+      "prefix_equal_to_generate": 128,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "HuggingFaceTB/SmolLM2-135M",
+      "weights": "mxfp4-g64",
+      "backend": "fused Triton",
+      "generate_tok_s": 22.889794495041016,
+      "graph_tok_s": 257.6468808446032,
+      "graph_speedup": 11.255971778183564,
+      "prefix_equal_to_generate": 128,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-0.5B",
+      "weights": "bf16",
+      "backend": "cuBLAS",
+      "generate_tok_s": 51.51779214328548,
+      "graph_tok_s": 273.01491920495585,
+      "graph_speedup": 5.299429727998135,
+      "prefix_equal_to_generate": 0,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-0.5B",
+      "weights": "int4-g64",
+      "backend": "fused Triton",
+      "generate_tok_s": 27.342472719524974,
+      "graph_tok_s": 251.74639971767775,
+      "graph_speedup": 9.207155559778919,
+      "prefix_equal_to_generate": 33,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-0.5B",
+      "weights": "nf4-g64",
+      "backend": "fused Triton",
+      "generate_tok_s": 27.304394614517637,
+      "graph_tok_s": 248.8007229989729,
+      "graph_speedup": 9.112112775673355,
+      "prefix_equal_to_generate": 128,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-0.5B",
+      "weights": "mxfp4-g64",
+      "backend": "fused Triton",
+      "generate_tok_s": 27.33697422594434,
+      "graph_tok_s": 248.7435454517489,
+      "graph_speedup": 9.099161574936746,
+      "prefix_equal_to_generate": 23,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-1.5B",
+      "weights": "bf16",
+      "backend": "cuBLAS",
+      "generate_tok_s": 43.26806879189372,
+      "graph_tok_s": 144.06677166674797,
+      "graph_speedup": 3.3296325833183222,
+      "prefix_equal_to_generate": 0,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-1.5B",
+      "weights": "int4-g64",
+      "backend": "fused Triton",
+      "generate_tok_s": 23.61808253860251,
+      "graph_tok_s": 154.13861580201353,
+      "graph_speedup": 6.5262967707087185,
+      "prefix_equal_to_generate": 39,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-1.5B",
+      "weights": "nf4-g64",
+      "backend": "fused Triton",
+      "generate_tok_s": 23.717677368566612,
+      "graph_tok_s": 141.53277111411293,
+      "graph_speedup": 5.967395918020556,
+      "prefix_equal_to_generate": 37,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-1.5B",
+      "weights": "mxfp4-g64",
+      "backend": "fused Triton",
+      "generate_tok_s": 23.58366725609805,
+      "graph_tok_s": 153.02004614609365,
+      "graph_speedup": 6.488390651226099,
+      "prefix_equal_to_generate": 29,
+      "graph_equals_eager": true
+    }
+  ]
+}
