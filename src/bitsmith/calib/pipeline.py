@@ -157,12 +157,12 @@ def _calibrate_layers(
             overrides[name] = (scaled, (1.0 / res.scale).to(torch.float16))
         elif scheme in TABLE_SCHEMES:  # gptq onto the NF4 or MX grid
             codec = cast(TableCodec, make_codec(scheme, group_size))
-            res_t = gptq_quantize_table(linear.weight, st.hessian, codec, damp=damp, act_order=act_order)
+            res_t = gptq_quantize_table(linear.weight, st.take_hessian(), codec, damp=damp, act_order=act_order)
             encoded[name] = res_t.buffers
         else:  # gptq
             res_g = gptq_quantize(
                 linear.weight,
-                st.hessian,
+                st.take_hessian(),
                 bits=int(scheme[3]),
                 group_size=group_size,
                 symmetric=scheme == "int4-sym",

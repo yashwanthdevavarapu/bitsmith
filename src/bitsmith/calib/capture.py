@@ -75,7 +75,13 @@ class LayerStats:
             raise RuntimeError("hessian tracking was disabled for this layer")
         if self.xtx is None:
             raise RuntimeError("no activations were recorded for this layer")
-        return 2.0 * self.xtx / max(self.n_rows, 1)
+        return self.xtx / (max(self.n_rows, 1) / 2)  # one temporary instead of two
+
+    def take_hessian(self) -> Tensor:
+        """:attr:`hessian`, and release the accumulated ``X^T X`` (large for wide layers)."""
+        h = self.hessian
+        self.xtx = None
+        return h
 
     @property
     def samples(self) -> Tensor:

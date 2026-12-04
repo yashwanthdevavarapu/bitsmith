@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import gc
+import weakref
+
 import pytest
 import torch
 from torch import nn
@@ -94,6 +97,30 @@ def test_run_sweep_small() -> None:
     assert any(p.on_frontier for p in points)
     rows = sweep_rows(points)
     assert len(rows) == 3 and len(rows[0]) == 9
+
+
+def test_run_sweep_holds_one_model_copy_at_a_time() -> None:
+    tokens = torch.randint(0, 16, (100,))
+    copies: list[weakref.ref[nn.Module]] = []
+    alive: list[int] = []
+
+    def starting(_label: str) -> None:  # called just before the next copy is made
+        gc.collect()
+        alive.append(sum(ref() is not None for ref in copies))
+
+    run_sweep(
+        _Bigram().eval(),
+        tokens,
+        [],
+        [SweepConfig("fp32", "baseline"), SweepConfig("int8", "int8"), SweepConfig("int4", "int4", group_size=32)],
+        window=32,
+        stride=32,
+        progress=starting,
+        on_model=lambda _label, m: copies.append(weakref.ref(m)),
+        device="cpu",
+    )
+    assert len(copies) == 3
+    assert alive == [0, 0, 0]
 
 
 def test_time_forward_positive() -> None:

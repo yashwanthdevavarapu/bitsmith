@@ -156,6 +156,16 @@ def test_float32_factorization_close_and_falls_back_to_float64() -> None:
         damped_inverse_cholesky(torch.tensor([[1.0, 2.0], [2.0, 1.0]]), damp=0.0)
 
 
+def test_inverse_cholesky_leaves_the_hessian_alone() -> None:
+    a = torch.randn(24, 24)
+    h = a @ a.T
+    h[3] = h[:, 3] = 0.0  # a dead input, whose diagonal is replaced internally
+    before = h.clone()
+    _, dead = damped_inverse_cholesky(h)
+    assert dead.nonzero().flatten().tolist() == [3]
+    assert torch.equal(h, before)
+
+
 # Capture and pipeline ------------------------------------------------------------------
 
 
@@ -396,3 +406,15 @@ def test_pipeline_smoothquant_fixed_alpha_smooths_every_layer() -> None:
     calibrate_and_quantize(model, calib, method="smoothquant", scheme="int8", act_bits=8, alpha=0.5)
     layers = [m for m in model.modules() if isinstance(m, QLinear)]
     assert layers and all(m.input_scale is not None for m in layers)
+
+
+def test_take_hessian_releases_the_accumulated_matrix() -> None:
+    model = nn.Sequential(nn.Linear(8, 4))
+    x = torch.randn(32, 8)
+    st = collect_activation_stats(model, [x], ["0"])["0"]
+    expected = st.hessian
+    torch.testing.assert_close(expected, 2 * x.T @ x / 32)
+    assert torch.equal(st.take_hessian(), expected)
+    assert st.xtx is None
+    with pytest.raises(RuntimeError, match="no activations"):
+        _ = st.hessian
