@@ -21,6 +21,7 @@ Since v0.2.0 (unreleased, see the [changelog](CHANGELOG.md)):
 - A quantized KV cache (per-channel keys), alone and combined with quantized weights
 - GPTQ 3.5x to 15x faster, CUDA graph decoding, a real INT8 W8A8 backend
 - W8A8 prefill 1.1x to 1.4x faster than bf16 on Qwen2.5-1.5B, the first end to end speedup
+- Fused kernels for INT3, INT2, NF4 and MXFP4, and accuracy results for Qwen2.5-7B
 - GPT-2 support (`Conv1D`) and a SmoothQuant that picks its strength per layer
 
 Known gaps, from the [README](README.md#limitations): the fused INT4 kernel reaches about
@@ -54,7 +55,7 @@ Goal: cover the formats people actually ship.
 | ~~NF4 codec (lookup table, as in QLoRA)~~ done, see ADR 0011 | `area: formats` |
 | ~~MXFP4 and MXINT8 microscaling formats~~ done, see ADR 0011 | `area: formats` |
 | ~~GPTQ for NF4 and MX~~ done, see ADR 0012 | `area: calibration` |
-| Fused Triton kernel for NF4 and MXFP4 (table lookup in registers) | `area: kernels`, `help wanted` |
+| ~~Fused Triton kernel for NF4 and MXFP4~~ done, tables computed in registers, see ADR 0022 | `area: kernels` |
 | ~~INT3 and INT2 group codecs with packing~~ done, with GPTQ, see ADR 0014 | `area: formats` |
 | ~~Fused Triton GEMV for INT3 and INT2~~ done, INT2 up to 2.1x fp16 at batch 1, see ADR 0021 | `area: kernels` |
 | INT3 as a 2-bit plane plus a 1-bit plane, so no code straddles a byte (INT3 is now slower than INT4) | `performance`, `area: kernels`, `help wanted` |
@@ -71,7 +72,8 @@ Goal: run on more model families and larger sizes.
 | ~~Support GPT-2 style `Conv1D` layers in `quantize_model`~~ done, with GPT-2 results | `area: models` |
 | ~~SmoothQuant that cannot make a layer worse~~ done, per-layer search, see ADR 0018 | `area: calibration` |
 | Fold SmoothQuant and AWQ scales into norm layers | `area: calibration` |
-| Results for a 7B model | `area: benchmarks`, `help wanted` |
+| ~~Results for a 7B model~~ done, Qwen2.5-7B: NF4 + GPTQ costs 2.1% perplexity at 3.8x compression | `area: benchmarks` |
+| CUDA graph decoding speed, AWQ and W8A8 results for the 7B model | `area: benchmarks`, `help wanted` |
 
 ## Always open
 

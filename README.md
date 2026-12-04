@@ -5,7 +5,7 @@
 ![python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-3776ab)
 ![pytorch](https://img.shields.io/badge/pytorch-2.2%2B-ee4c2c)
 [![CI](https://github.com/yashwanthdevavarapu/bitsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/yashwanthdevavarapu/bitsmith/actions/workflows/ci.yml)
-![tests](https://img.shields.io/badge/tests-347%20CPU%20%2B%20219%20GPU-1baf7a)
+![tests](https://img.shields.io/badge/tests-350%20CPU%20%2B%20297%20GPU-1baf7a)
 ![coverage](https://img.shields.io/badge/coverage-97%25-1baf7a)
 ![types](https://img.shields.io/badge/mypy-clean-2a78d6)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
@@ -23,14 +23,14 @@ real models, and reports what each technique actually costs:
   drop-in `transformers` cache
 - **Calibration**: SmoothQuant, AWQ and GPTQ (block-sequential, with activation ordering),
   with GPTQ working on INT4, INT3, INT2, NF4 and MX alike
-- **Kernels and runtime**: fused INT4, INT3 and INT2 dequantize + matmul in Triton (INT4 up
+- **Kernels and runtime**: fused INT4, INT3, INT2, NF4 and MXFP4 dequantize + matmul in Triton (INT4 up
   to 1.5x and INT2 up to 2.1x faster than fp16 cuBLAS at batch 1), real INT8 W8A8 on tensor
   cores (prefill 1.1x to 1.4x faster than bf16 on Qwen2.5-1.5B), and CUDA graph decoding
   (1.9x to 9x faster than `generate`)
-- **Evaluation**: full WikiText-2 perplexity on three models, kernel timing against the
+- **Evaluation**: full WikiText-2 perplexity on models from 135M to 7B parameters, kernel timing against the
   bandwidth roofline, and a Pareto sweep
-- **Engineering**: 347 CPU tests at 97% coverage plus 219 GPU tests, CI on Linux, Windows and
-  macOS, and 21 architecture decision records
+- **Engineering**: 350 CPU tests at 97% coverage plus 297 GPU tests, CI on Linux, Windows and
+  macOS, and 22 architecture decision records
 
 The core library depends only on `torch` and `numpy`.
 
@@ -58,41 +58,41 @@ The core library depends only on `torch` and `numpy`.
 
 ## Results
 
-### Quality on three models
+### Quality on four models
 
 Full WikiText-2 raw test split (about 300,000 tokens), window 1024, stride 512, bf16 on an
 NVIDIA RTX 3090. INT4 uses group size 64. Calibration uses 128 sequences of 512 tokens from
 the train split. `lm_head` stays in bf16. Bits per weight include every scale, zero point
 and metadata byte. Cells show the perplexity increase over bf16 (lower is better).
 
-![Perplexity increase per format on three models](docs/assets/quality_gpu_models.png)
+![Perplexity increase per format on four models](docs/assets/quality_gpu_models.png)
 
-| Config | Bits/weight | SmolLM2-135M | Qwen2.5-0.5B | Qwen2.5-1.5B |
-|--------|------------:|-------------:|-------------:|-------------:|
-| bf16 baseline (perplexity) | 16 | 14.82 | 12.51 | 8.84 |
-| **8 bits** | | | | |
-| int8 | 8.02 | +0.3% | +0.2% | **+0.1%** |
-| mxint8 (OCP MX) | 8.25 | **+0.2%** | **+0.1%** | **+0.1%** |
-| fp8-e4m3 | 8.05 | +1.4% | +0.7% | +0.3% |
-| w8a8 (int8 weights and activations) | 8.02 | +2.2% | +1.8% | +2.0% |
-| w8a8 + SmoothQuant | 8.03 | +0.9% | +0.8% | +0.9% |
-| **4 bits** | | | | |
-| int4, round to nearest | 4.38 | +28.9% | +14.0% | +8.2% |
-| int4 + AWQ | 4.40 | +13.0% | +9.7% | +5.1% |
-| int4 + GPTQ | 4.38 | +12.7% | +4.9% | +3.3% |
-| nf4, round to nearest | 4.25 | +24.8% | +10.9% | +6.9% |
-| nf4 + AWQ | 4.27 | +11.8% | +8.6% | +5.3% |
-| nf4 + GPTQ | 4.25 | **+10.6%** | **+4.3%** | **+3.0%** |
-| mxfp4 (OCP MX), round to nearest | 4.25 | +60.7% | +22.7% | +12.6% |
-| mxfp4 + AWQ | 4.27 | +33.8% | +22.4% | +11.5% |
-| mxfp4 + GPTQ | 4.25 | +16.7% | +9.0% | +5.4% |
-| **3 and 2 bits** | | | | |
-| int3, round to nearest | 3.38 | +322% | +132% | +76% |
-| int3 + GPTQ | 3.38 | **+73%** | **+28%** | **+19%** |
-| int2 + GPTQ | 2.38 | +5,814% | +2,085% | +568% |
-| **Needs training** | | | | |
-| 2:4 sparse, no fine tuning | 9.00 | model breaks | model breaks | model breaks |
-| ternary, post training | 2.02 | model breaks | model breaks | model breaks |
+| Config | Bits/weight | SmolLM2-135M | Qwen2.5-0.5B | Qwen2.5-1.5B | Qwen2.5-7B |
+|--------|------------:|-------------:|-------------:|-------------:|-----------:|
+| bf16 baseline (perplexity) | 16 | 14.82 | 12.51 | 8.84 | 6.51 |
+| **8 bits** | | | | | |
+| int8 | 8.02 | +0.3% | +0.2% | **+0.1%** | **+0.1%** |
+| mxint8 (OCP MX) | 8.25 | **+0.2%** | **+0.1%** | **+0.1%** | not run |
+| fp8-e4m3 | 8.05 | +1.4% | +0.7% | +0.3% | not run |
+| w8a8 (int8 weights and activations) | 8.02 | +2.2% | +1.8% | +2.0% | not run |
+| w8a8 + SmoothQuant | 8.03 | +0.9% | +0.8% | +0.9% | not run |
+| **4 bits** | | | | | |
+| int4, round to nearest | 4.38 | +28.9% | +14.0% | +8.2% | +3.9% |
+| int4 + AWQ | 4.40 | +13.0% | +9.7% | +5.1% | not run |
+| int4 + GPTQ | 4.38 | +12.7% | +4.9% | +3.3% | +2.2% |
+| nf4, round to nearest | 4.25 | +24.8% | +10.9% | +6.9% | +3.5% |
+| nf4 + AWQ | 4.27 | +11.8% | +8.6% | +5.3% | not run |
+| nf4 + GPTQ | 4.25 | **+10.6%** | **+4.3%** | **+3.0%** | **+2.1%** |
+| mxfp4 (OCP MX), round to nearest | 4.25 | +60.7% | +22.7% | +12.6% | +10.3% |
+| mxfp4 + AWQ | 4.27 | +33.8% | +22.4% | +11.5% | not run |
+| mxfp4 + GPTQ | 4.25 | +16.7% | +9.0% | +5.4% | +4.2% |
+| **3 and 2 bits** | | | | | |
+| int3, round to nearest | 3.38 | +322% | +132% | +76% | +38% |
+| int3 + GPTQ | 3.38 | **+73%** | **+28%** | **+19%** | **+11%** |
+| int2 + GPTQ | 2.38 | +5,814% | +2,085% | +568% | +128% |
+| **Needs training** | | | | | |
+| 2:4 sparse, no fine tuning | 9.00 | model breaks | model breaks | model breaks | not run |
+| ternary, post training | 2.02 | model breaks | model breaks | model breaks | not run |
 
 The best config at each size, per model (faint dots are every other config):
 
@@ -108,21 +108,21 @@ The best config at each size, per model (faint dots are every other config):
    far larger than the rest. Moving that range into the weights cuts it by 2.3x to 2.6x.
    bitsmith picks the smoothing strength per layer from calibration data, including not
    smoothing at all; a fixed strength broke GPT-2 (see below and ADR 0018).
-3. **4 bits needs calibration, and GPTQ wins.** Round to nearest costs 7% to 61% on these
-   small models. Block-sequential GPTQ with activation ordering cuts that by 2.3x to 3.6x
-   and beats AWQ on every model and every 4-bit format.
+3. **4 bits needs calibration, and GPTQ wins.** Round to nearest costs 4% to 61%.
+   Block-sequential GPTQ with activation ordering cuts that by 1.6x to 3.6x and beats AWQ on
+   every model and 4-bit format where both were run. On the 7B model it costs about 2%.
 4. **NF4 is the best 4-bit grid.** Its levels follow the bell shape of the weights, so it
    beats INT4 both with and without calibration while using fewer bits (4.25 against 4.38).
-   NF4 + GPTQ is the best 4-bit result on all three models.
+   NF4 + GPTQ is the best 4-bit result on all four models.
 5. **MXFP4 trades quality for hardware.** Each block of 32 shares a power-of-two scale, so
    the largest weight lands anywhere from 4 to 8 on a grid that ends at 6: blocks either
-   clip or leave levels unused. Round to nearest is 1.8x to 2.5x worse than NF4. GPTQ
+   clip or leave levels unused. Round to nearest is 1.8x to 2.9x worse than NF4. GPTQ
    recovers most of it; AWQ barely helps, because its scales get rounded into the same
    power-of-two block exponent. MXINT8, on the other hand, is as good as INT8.
 6. **3 bits works only with GPTQ, 2 bits not at all.** GPTQ turns INT3 from unusable
-   (+76% to +322%) into a real option at 4.7x compression (+19% on 1.5B). At 2 bits even
-   GPTQ cannot save a model this small.
-7. **Bigger models tolerate fewer bits.** Every gap shrinks from 135M to 1.5B parameters,
+   (+38% to +322%) into a real option at 4.7x compression (+11% on 7B). At 2 bits even
+   GPTQ more than doubles the perplexity of the 7B model.
+7. **Bigger models tolerate fewer bits.** Every gap shrinks from 135M to 7B parameters,
    and the frontier curves move down in the same order.
 8. **Ternary and 2:4 need training.** Both formats are stored and executed correctly (the
    tests prove the round trips are exact), but they destroy a model that was not trained
@@ -130,10 +130,10 @@ The best config at each size, per model (faint dots are every other config):
 
 Raw data: [`results/gpu_*.json`](results). Full tables with timing:
 [SmolLM2-135M](results/gpu_smollm2_135m.txt), [Qwen2.5-0.5B](results/gpu_qwen2.5_0.5b.txt),
-[Qwen2.5-1.5B](results/gpu_qwen2.5_1.5b.txt). NF4, MX, low-bit and SmoothQuant runs:
+[Qwen2.5-1.5B](results/gpu_qwen2.5_1.5b.txt), [Qwen2.5-7B](results/gpu_qwen2.5_7b.txt). NF4, MX, low-bit and SmoothQuant runs:
 `results/gpu_formats*`, `results/gpu_lowbit_*`, `results/gpu_smoothquant_*`.
 
-### A fourth family: GPT-2
+### Another family: GPT-2
 
 GPT-2 stores its projections as `transformers` `Conv1D` layers, which bitsmith converts to
 equivalent `nn.Linear` layers before quantizing (exact, tested), so every method runs
@@ -312,6 +312,36 @@ Whole models, greedy decoding from a CUDA graph, 64-token prompt, 128 new tokens
 5. **Batches of 4 are still below fp16.** One program now dequantizes each weight tile
    once for all 4 rows (1.1x to 2.3x faster than before), but the multiply runs on CUDA
    cores. Small batches need a tensor core GEMV.
+
+### Speed: NF4 and MXFP4 decoding
+
+NF4 and MXFP4 run on the same fused kernels (ADR 0022). Their 16-value tables are computed
+in registers, because reading them from memory was about 2x slower. Single layers, CUDA
+graph replay, speed against fp16 cuBLAS
+([`results/table_kernels_rtx3090_shared.txt`](results/table_kernels_rtx3090_shared.txt)):
+
+![INT4, NF4 and MXFP4 layers against fp16](docs/assets/table_kernels_rtx3090.png)
+
+| Rows | INT4 | NF4 | MXFP4 |
+|-----:|-----:|----:|------:|
+| 1 | 1.00x to 1.57x | 0.98x to 1.26x | 1.00x to 1.45x |
+| 4 | 0.52x to 0.78x | 0.50x to 0.78x | 0.59x to 0.82x |
+| 16 | 0.46x to 0.88x | 0.44x to 0.88x | 0.46x to 0.88x |
+
+Whole models, greedy decoding from a CUDA graph, 64-token prompt, 128 new tokens
+([`results/decode_table_rtx3090_shared.txt`](results/decode_table_rtx3090_shared.txt)):
+
+| Model | bf16 | INT4 | NF4 | MXFP4 |
+|-------|-----:|-----:|----:|------:|
+| SmolLM2-135M | 307 tok/s | 264 tok/s, 0.86x | 262 tok/s, 0.85x | 258 tok/s, 0.84x |
+| Qwen2.5-0.5B | 273 tok/s | 252 tok/s, 0.92x | 249 tok/s, 0.91x | 249 tok/s, 0.91x |
+| Qwen2.5-1.5B | 144 tok/s | **154 tok/s, 1.07x** | 142 tok/s, 0.98x | **153 tok/s, 1.06x** |
+
+1. **The gain grows with model size.** INT4 and MXFP4 decode Qwen2.5-1.5B slightly faster
+   than bf16; the smaller models are still slower. Decoding the 7B model from a CUDA graph
+   has not been measured.
+2. **NF4 trades a little speed for quality.** It is the most accurate 4-bit format and
+   decodes within 2% of bf16 speed on Qwen2.5-1.5B.
 
 ### Speed: real INT8 W8A8
 
@@ -589,7 +619,7 @@ examples/      01 quickstart, 02 calibration, 03 roofline, 04 real model
 scripts/       reproduce.py, make_figures.py, bench_kernels.py, bench_int8.py, bench_decode.py,
                bench_prefill.py, bench_int4_prefill.py, bench_lowbit.py, bench_gptq.py,
                kv_channel_stats.py
-docs/          guide/ (math, layouts, kernel), adr/ (21 decision records), assets/ (figures)
+docs/          guide/ (math, layouts, kernel), adr/ (22 decision records), assets/ (figures)
 results/       every committed number, as JSON and text
 .github/       CI, benchmark and release workflows, issue and PR templates
 ```
@@ -600,7 +630,7 @@ results/       every committed number, as JSON and text
 make check       # ruff lint + format check, mypy, pytest
 make test-fast   # skip the slow end to end tests
 make coverage    # HTML coverage report
-pytest tests/gpu # on a CUDA machine: 219 GPU tests
+pytest tests/gpu # on a CUDA machine: 297 GPU tests
 ```
 
 What the tests pin down, beyond "it runs":
@@ -654,6 +684,7 @@ Recorded in [`docs/adr/`](docs/adr/README.md):
 | [0019](docs/adr/0019-end-to-end-w8a8-prefill.md) | W8A8 measured end to end on prefill (eager and CUDA graph), input scale fused into quantization |
 | [0020](docs/adr/0020-int4-prefill-dequantize-then-cublas.md) | INT4 with many rows unpacks the weight once and calls cuBLAS, switch point measured per shape |
 | [0021](docs/adr/0021-fused-int3-int2-kernels.md) | fused INT3 and INT2 kernels from one tile loader; the GEMV serves all rows and adds split-K sums in a fixed order |
+| [0022](docs/adr/0022-nf4-mxfp4-kernels.md) | fused NF4 and MXFP4 kernels that compute their tables in registers instead of reading them from memory |
 
 ## Reproducing everything
 
@@ -678,7 +709,8 @@ numbers are deterministic for a given PyTorch version; timings depend on the mac
   does the bf16 GEMM plus the unpacking.
 - Speed results were measured on a shared RTX 3090 under load from other jobs.
 - The quantized KV cache saves memory, not time: attention reads a dequantized copy.
-- Results cover models up to 1.5B parameters.
+- The largest model measured is Qwen2.5-7B, without the AWQ, FP8, MXINT8 and W8A8 runs. GPTQ
+  on it peaks at 22.6 GiB, so it needs an otherwise empty 24 GB GPU.
 - See the [roadmap](ROADMAP.md) for how each of these is being addressed.
 
 ## Roadmap

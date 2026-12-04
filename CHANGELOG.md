@@ -56,6 +56,13 @@ uses Semantic Versioning.
   rows (`results/lowbit_kernels_rtx3090_shared.*`, `docs/assets/lowbit_kernels_rtx3090.png`).
 - `scripts/bench_decode.py --schemes int4 int3 int2` and `--no-reference`
   (`results/decode_lowbit_rtx3090_shared.*`).
+- Fused Triton kernels for NF4 and MXFP4 (ADR 0022): `grid=` on `int4_linear` and
+  `int4_dequantize`, and the `triton` backend accepts `nf4` and `mxfp4` layers. INT4 and
+  MXFP4 decode Qwen2.5-1.5B 1.07x and 1.06x as fast as bf16
+  (`results/table_kernels_rtx3090_shared.*`, `results/decode_table_rtx3090_shared.*`).
+- Qwen2.5-7B results on the full WikiText-2 test split (`results/gpu*_qwen2.5_7b.*`): NF4 +
+  GPTQ costs 2.1% perplexity at 3.8x compression.
+- `scripts/bench_lowbit.py --schemes` picks the formats to time.
 - `int8_linear(input_scale=...)`: the SmoothQuant or AWQ input scale is applied inside the
   fused quantization kernel, bit for bit equal to multiplying first; the `int8` backend
   uses it.
@@ -98,6 +105,8 @@ uses Semantic Versioning.
 - `fp8_encode` shares its nearest-even table search (`round_to_table`) with FP4.
 - `Int4Codec` is now `IntCodec` with a `bits` field (4, 3 or 2); `Int4Codec` remains as an
   alias. INT4 group-size errors now say "multiple of 2".
+- `bitsmith hf` keeps the source model on the CPU and only one copy on the GPU at a time, and
+  GPTQ makes fewer copies of the Hessian, so a 7B sweep fits on a 24 GB GPU.
 - Sweeps keep the reference weights on the CPU, which saves one model's worth of GPU
   memory, and release cached GPU memory between configs.
 - Result files are always written with LF line endings, also on Windows.
