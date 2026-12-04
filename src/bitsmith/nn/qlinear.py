@@ -17,7 +17,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from bitsmith.nn.codecs import Int4Codec, Int8Codec, WeightCodec, make_codec
+from bitsmith.nn.codecs import Int8Codec, IntCodec, MXCodec, NF4Codec, WeightCodec, make_codec
 from bitsmith.quant import QTensor, quantize_activations_per_token
 
 BACKENDS = ("reference", "triton", "int8")
@@ -134,7 +134,19 @@ class QLinear(nn.Module):
         return w
 
     def supports_triton(self) -> bool:
-        return isinstance(self.codec, Int4Codec) and self.act_bits is None and self.codec.group_size in (32, 64, 128)
+        fmt = self._triton_format()
+        return fmt is not None and self.act_bits is None and fmt[2] in (32, 64, 128)
+
+    def _triton_format(self) -> tuple[str, int, int] | None:
+        """``(grid, bits, group size)`` for the fused kernels, or None for other formats."""
+        c = self.codec
+        if isinstance(c, IntCodec):
+            return "int", c.bits, c.group_size
+        if isinstance(c, NF4Codec):
+            return "nf4", 4, c.group_size
+        if isinstance(c, MXCodec) and c.fmt == "fp4":
+            return "fp4", 4, c.block_size
+        return None
 
     def supports_int8(self) -> bool:
         """INT8 weights with INT8 activations (W8A8) on ``torch._int_mm``."""
@@ -147,13 +159,13 @@ class QLinear(nn.Module):
         return {"reference": True, "triton": self.supports_triton(), "int8": self.supports_int8()}.get(backend, False)
 
     def set_backend(self, backend: str) -> None:
-        """``"reference"`` (dequantize then matmul), ``"triton"`` (fused INT4, INT3 and INT2
-        kernels, ADR 0021) or ``"int8"`` (integer W8A8 matmul)."""
+        """``"reference"`` (dequantize then matmul), ``"triton"`` (fused kernels for INT4,
+        INT3, INT2, NF4 and MXFP4, ADR 0021 and 0022) or ``"int8"`` (integer W8A8 matmul)."""
         if backend not in BACKENDS:
             raise ValueError(f"backend must be one of {BACKENDS}")
         if not self.supports(backend):
             needs = {
-                "triton": "int4, int3 or int2 weights with group size 32, 64 or 128",
+                "triton": "int4, int3, int2, nf4 or mxfp4 weights with group size 32, 64 or 128",
                 "int8": "int8 weights with act_bits=8",
             }[backend]
             raise ValueError(f"the {backend} backend needs {needs}, not {self.codec.name}")
@@ -170,18 +182,20 @@ class QLinear(nn.Module):
         if self.backend == "triton" and x.is_cuda:
             from bitsmith.kernels import int4_linear
 
-            codec = self.codec
-            assert isinstance(codec, Int4Codec)
+            fmt = self._triton_format()
+            assert fmt is not None
+            grid, bits, group = fmt
             bufs = self.packed_buffers()
             return int4_linear(
                 x,
                 bufs["qweight"],
                 bufs["scale"],
-                None if codec.symmetric else bufs["zero"],
+                bufs.get("zero"),
                 self.in_features,
-                codec.group_size,
+                group,
                 self.bias,
-                bits=codec.bits,
+                bits=bits,
+                grid=grid,
             )
         if self.act_bits is not None:
             x = quantize_activations_per_token(x, self.act_bits)
