@@ -1,0 +1,62 @@
+{
+  "kind": "hf-sweep",
+  "model": "Qwen/Qwen2.5-7B",
+  "n_params": 7615616512,
+  "eval_tokens": 299078,
+  "seconds": 3430.8655215171166,
+  "torch": "2.5.1+cu121",
+  "device": "cuda",
+  "device_name": "NVIDIA GeForce RTX 3090",
+  "dtype": "bfloat16",
+  "window": 1024,
+  "stride": 512,
+  "n_calib": 128,
+  "calib_len": 512,
+  "points": [
+    {
+      "label": "bf16",
+      "scheme": "baseline",
+      "method": "rtn",
+      "bits_per_weight": 16.0,
+      "weight_mib": 12446.0,
+      "compression": 1.0,
+      "perplexity": 6.512916730424356,
+      "delta_pct": 0.0,
+      "weight_sqnr_db": Infinity,
+      "ms_per_forward": 257.13922502472997,
+      "on_frontier": true,
+      "decode_tok_s": 42.80190894629006,
+      "decode_tok_s_fused": null
+    },
+    {
+      "label": "nf4-g64+gptq",
+      "scheme": "nf4",
+      "method": "gptq",
+      "bits_per_weight": 4.25,
+      "weight_mib": 3305.96875,
+      "compression": 3.764705882352941,
+      "perplexity": 6.652892322279935,
+      "delta_pct": 2.1491997771397653,
+      "weight_sqnr_db": 17.87836748557742,
+      "ms_per_forward": 676.1335097253323,
+      "on_frontier": true,
+      "decode_tok_s": 2.2942496972658635,
+      "decode_tok_s_fused": null
+    },
+    {
+      "label": "mxfp4+gptq",
+      "scheme": "mxfp4",
+      "method": "gptq",
+      "bits_per_weight": 4.25,
+      "weight_mib": 3305.96875,
+      "compression": 3.764705882352941,
+      "perplexity": 6.788663164859944,
+      "delta_pct": 4.233839397139372,
+      "weight_sqnr_db": 15.7364802963217,
+      "ms_per_forward": 685.5840957723558,
+      "on_frontier": false,
+      "decode_tok_s": 2.218535460932918,
+      "decode_tok_s_fused": null
+    }
+  ]
+}

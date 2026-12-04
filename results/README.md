@@ -5,7 +5,7 @@ Every file here is produced by a script; nothing is edited by hand.
 
 | File | Produced by |
 |------|-------------|
-| `gpu_smollm2_135m.*`, `gpu_qwen2.5_0.5b.*`, `gpu_qwen2.5_1.5b.*` | `bitsmith hf --model ... --device cuda --dtype bfloat16 --eval-tokens 0 --window 1024 --stride 512 --n-calib 128 --calib-len 512` |
+| `gpu_smollm2_135m.*`, `gpu_qwen2.5_0.5b.*`, `gpu_qwen2.5_1.5b.*`, `gpu_qwen2.5_7b.*` | `bitsmith hf --model ... --device cuda --dtype bfloat16 --eval-tokens 0 --window 1024 --stride 512 --n-calib 128 --calib-len 512` |
 | `kernels_rtx3090.*` | `python scripts/bench_kernels.py` |
 | `int8_rtx3090_shared.*` | `python scripts/bench_int8.py` |
 | `decode_rtx3090_shared.*` | `python scripts/bench_decode.py` |
@@ -13,6 +13,8 @@ Every file here is produced by a script; nothing is edited by hand.
 | `int4_prefill_rtx3090_shared.*` | `python scripts/bench_int4_prefill.py` |
 | `lowbit_kernels_rtx3090_shared.*` | `python scripts/bench_lowbit.py` |
 | `decode_lowbit_rtx3090_shared.*` | `python scripts/bench_decode.py --models HuggingFaceTB/SmolLM2-135M Qwen/Qwen2.5-0.5B --schemes int4 int3 int2 --no-reference` |
+| `table_kernels_rtx3090_shared.*` | `python scripts/bench_lowbit.py --schemes int4 nf4 mxfp4` |
+| `decode_table_rtx3090_shared.*` | `python scripts/bench_decode.py --schemes int4 nf4 mxfp4 --no-reference` |
 | `tiny_sweep.*` | `bitsmith sweep` |
 | `cli_sqnr.txt` | `bitsmith sqnr --shape 1024x1024 --outliers 8` |
 | `cli_roofline.txt` | `bitsmith roofline --params 0.5e9` |
@@ -34,6 +36,9 @@ Every file here is produced by a script; nothing is edited by hand.
 - Prefill: 64 calibration sequences of 512 tokens for SmoothQuant, seven interleaved rounds
   of five calls per configuration, perplexity on the first 32k test tokens in 1024-token
   windows
+
+- The Qwen2.5-7B sweeps ran before the NF4 and MXFP4 kernels existed, so their decode speeds for
+  those formats are the reference runtime
 
 ## CPU runs
 

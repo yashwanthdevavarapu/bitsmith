@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results"
 ASSETS = ROOT / "docs" / "assets"
 
-# Light theme tokens (validated categorical slots 1 to 3 plus neutral ink).
+# Light theme tokens (validated categorical series colors plus neutral ink).
 SURFACE = "#fcfcfb"
 INK = "#0b0b0b"
 INK_2 = "#52514e"
@@ -31,6 +31,7 @@ GRID = "#e4e3df"
 BLUE = "#2a78d6"  # round-to-nearest
 ORANGE = "#eb6834"  # calibrated (AWQ, GPTQ, SmoothQuant)
 AQUA = "#1baf7a"  # baseline
+VIOLET = "#4a3aa7"  # fourth model
 
 plt.rcParams.update(
     {
@@ -115,6 +116,7 @@ GPU_MODELS = [
     ("smollm2_135m", "SmolLM2-135M"),
     ("qwen2.5_0.5b", "Qwen2.5-0.5B"),
     ("qwen2.5_1.5b", "Qwen2.5-1.5B"),
+    ("qwen2.5_7b", "Qwen2.5-7B"),
 ]
 # each model has a main sweep plus sweeps for the formats added later; all share one baseline
 GPU_FILES = [
@@ -125,7 +127,7 @@ GPU_FILES = [
     "gpu_lowbit_{}.json",
     "gpu_smoothquant_{}.json",  # W8A8 + SmoothQuant with the per-layer search (ADR 0018) replaces older runs
 ]
-MODEL_COLORS = [BLUE, ORANGE, AQUA]
+MODEL_COLORS = [BLUE, ORANGE, AQUA, VIOLET]
 CHART_CONFIGS = [
     "int8",
     "fp8-e4m3",
@@ -194,13 +196,15 @@ def frontier_chart(out_name: str) -> None:
                 ax.annotate(
                     p["label"],
                     (p["bits_per_weight"], p["delta_pct"]),
-                    xytext=(6, -12),
+                    xytext=(-6, -12),
+                    ha="right",
                     textcoords="offset points",
                     color=INK_2,
                     fontsize=8.5,
                 )
     ax.set_yscale("log")
     ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}%" if v >= 1 else f"{v:g}%"))
+    ax.set_xlim(left=1.2)  # room for the labels
     ax.set_xlabel("bits per weight, all scales and metadata included")
     ax.set_ylabel("perplexity increase over bf16 (log)")
     ax.legend(loc="upper right")
@@ -213,7 +217,7 @@ def multi_model_chart(out_name: str) -> None:
     runs = _gpu_runs()
     if not runs:
         return
-    fig, ax = plt.subplots(figsize=(9, 6.2))
+    fig, ax = plt.subplots(figsize=(9, 11.5))
     bar_h = 0.8 / len(runs)
     for j, ((label, pts), color) in enumerate(zip(runs, MODEL_COLORS, strict=False)):
         ys = [i + j * bar_h for i in range(len(CHART_CONFIGS))]
@@ -228,7 +232,7 @@ def multi_model_chart(out_name: str) -> None:
     ax.grid(axis="y", visible=False)
     ax.set_xlabel("WikiText-2 perplexity increase over bf16, % (lower is better)")
     ax.legend(loc="lower right")
-    ax.set_title("Cost of each format across three models (RTX 3090, full test set)", loc="left")
+    ax.set_title("Cost of each format per model (RTX 3090, full test set)", loc="left")
     _save(fig, out_name)
 
 
@@ -409,14 +413,14 @@ def int4_prefill_chart(result_file: Path, out_name: str) -> None:
     _save(fig, out_name)
 
 
-def lowbit_chart(result_file: Path, out_name: str) -> None:
-    """Decode-shaped layers: INT4, INT3 and INT2 fused kernels as a share of fp16 speed."""
+def lowbit_chart(result_file: Path, out_name: str, schemes: tuple[str, str, str]) -> None:
+    """Decode-shaped layers: three fused kernels as a share of fp16 speed."""
     if not result_file.exists():
         return
     data = json.loads(result_file.read_text(encoding="utf-8"))
     panels = [1, 4]
     fig, axes = plt.subplots(1, len(panels), figsize=(12, 4.4), sharey=True, squeeze=False)
-    series = (("int4", "INT4", BLUE), ("int3", "INT3", AQUA), ("int2", "INT2", ORANGE))
+    series = [(s, s.upper(), color) for s, color in zip(schemes, (BLUE, AQUA, ORANGE), strict=True)]
     for ax, rows in zip(axes[0], panels, strict=True):
         recs = [r for r in data["records"] if r["rows"] == rows]
         width = 0.8 / len(series)
@@ -433,8 +437,7 @@ def lowbit_chart(result_file: Path, out_name: str) -> None:
     axes[0][0].set_ylabel("speed vs fp16 cuBLAS")
     axes[0][0].legend(loc="upper left", fontsize=8.5)
     fig.suptitle(
-        f"Fused low-bit kernels for decoding, group {data['group_size']}, shared "
-        f"{data['gpu'].replace('NVIDIA GeForce ', '')}",
+        f"Fused kernels for decoding, group {data['group_size']}, shared {data['gpu'].replace('NVIDIA GeForce ', '')}",
         x=0.01,
         ha="left",
         fontweight="bold",
@@ -483,7 +486,8 @@ def main() -> None:
     kv_chart("kv_gpu_models.png")
     memory_chart("memory_gpu_models.png")
     int4_prefill_chart(RESULTS / "int4_prefill_rtx3090_shared.json", "int4_prefill_rtx3090.png")
-    lowbit_chart(RESULTS / "lowbit_kernels_rtx3090_shared.json", "lowbit_kernels_rtx3090.png")
+    lowbit_chart(RESULTS / "lowbit_kernels_rtx3090_shared.json", "lowbit_kernels_rtx3090.png", ("int4", "int3", "int2"))
+    lowbit_chart(RESULTS / "table_kernels_rtx3090_shared.json", "table_kernels_rtx3090.png", ("int4", "nf4", "mxfp4"))
     clean = RESULTS / "prefill_rtx3090.json"  # an idle GPU run replaces the shared one
     prefill_chart(clean if clean.exists() else RESULTS / "prefill_rtx3090_shared.json", "prefill_rtx3090.png")
     if (RESULTS / "kernels_rtx3090.json").exists():
