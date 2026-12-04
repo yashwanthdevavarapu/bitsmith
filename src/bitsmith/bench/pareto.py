@@ -100,9 +100,9 @@ def time_forward(model: nn.Module, x: Tensor, repeats: int = 5, warmup: int = 1)
 
 
 def _linear_weights(model: nn.Module, exclude: Sequence[str]) -> dict[str, Tensor]:
-    """Reference copies of the weights, kept on the CPU so GPU memory holds only one extra model."""
+    """The original weights on the CPU (shared, not copied, when the model is already there)."""
     layers = linear_layers(model).items()
-    return {n: m.weight.detach().to("cpu", copy=True) for n, m in layers if not _excluded(n, exclude)}
+    return {n: m.weight.detach().to("cpu") for n, m in layers if not _excluded(n, exclude)}
 
 
 def run_sweep(
@@ -118,13 +118,17 @@ def run_sweep(
     timing_input: Tensor | None = None,
     progress: Callable[[str], None] | None = None,
     on_model: Callable[[str, nn.Module], None] | None = None,
+    device: str | torch.device | None = None,
 ) -> list[SweepPoint]:
     """Quantize a fresh copy of ``model`` for every config and measure it.
+
+    Each copy runs on ``device`` (default: where ``model`` is). Keeping ``model`` on the CPU and
+    passing a CUDA device holds one model in GPU memory at a time instead of two.
 
     ``on_model(label, model)`` is called with each quantized model for extra measurements.
     """
     configs = list(configs or default_configs())
-    device = next(model.parameters()).device
+    device = torch.device(device) if device is not None else next(model.parameters()).device
     eval_tokens = eval_tokens.to(device)
     calib_inputs = [c.to(device) for c in calib_inputs]
     get_logits = logits_fn or (lambda m, ids: m(ids))
@@ -139,7 +143,7 @@ def run_sweep(
     for cfg in configs:
         if progress:
             progress(cfg.label)
-        m = copy.deepcopy(model).eval()
+        m = copy.deepcopy(model).to(device).eval()
         if cfg.scheme == BASELINE:
             qbytes, sqnr = base_bytes, float("inf")
         else:
@@ -183,7 +187,7 @@ def run_sweep(
         )
         if on_model:
             on_model(cfg.label, m)
-        del m
+        del m, logits  # logits holds the model too: free it before the next copy is made
         if device.type == "cuda":
             torch.cuda.empty_cache()
     front = pareto_front(points)

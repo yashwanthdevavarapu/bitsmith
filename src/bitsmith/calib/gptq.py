@@ -51,14 +51,23 @@ class TableGPTQResult:
     proxy_loss: float
 
 
-def _upper_inverse_factor(h: Tensor) -> Tensor | None:
-    """``V`` with ``h^-1 = V^T V``, or None if ``h`` is not positive definite at this precision."""
-    lower, info = torch.linalg.cholesky_ex(h.flip(0, 1))
+def _upper_inverse_factor(h: Tensor, diag: Tensor, dtype: torch.dtype) -> Tensor | None:
+    """``V`` with ``h^-1 = V^T V``, or None if ``h`` is not positive definite at this precision.
+
+    ``diag`` replaces the diagonal of ``h``, which is left untouched. The Hessian of a 7B MLP
+    has 18,944 columns (1.3 GiB in float32), so at most two work matrices are alive at a time.
+    """
+    flipped = h.flip(0, 1).to(dtype)
+    flipped.diagonal().copy_(diag.flip(0))
+    lower, info = torch.linalg.cholesky_ex(flipped)
+    del flipped
     if int(info) != 0:
         return None
-    eye = torch.eye(h.shape[0], dtype=h.dtype, device=h.device)
-    upper = torch.linalg.solve_triangular(lower, eye, upper=False).flip(0, 1)
-    return upper if bool(torch.isfinite(upper).all()) else None
+    inv = torch.eye(h.shape[0], dtype=dtype, device=h.device).mT  # column-major: solved in place
+    torch.linalg.solve_triangular(lower, inv, upper=False, out=inv)
+    del lower
+    upper = inv.flip(0, 1)
+    return upper if bool(torch.isfinite(upper.sum())) else None
 
 
 def damped_inverse_cholesky(
@@ -77,13 +86,13 @@ def damped_inverse_cholesky(
     """
     if dtype is None:
         dtype = torch.float32 if hessian.is_cuda else torch.float64
-    h = hessian.to(torch.float64).clone()
-    dead = torch.diag(h) == 0
-    h[dead, dead] = 1.0
-    h += damp * torch.diag(h).mean() * torch.eye(h.shape[0], dtype=h.dtype, device=h.device)
-    upper = _upper_inverse_factor(h.to(dtype))
+    diag = torch.diag(hessian).to(torch.float64)
+    dead = diag == 0
+    diag[dead] = 1.0
+    diag += damp * diag.mean()
+    upper = _upper_inverse_factor(hessian, diag, dtype)
     if upper is None and dtype != torch.float64:
-        upper = _upper_inverse_factor(h)
+        upper = _upper_inverse_factor(hessian, diag, torch.float64)
     if upper is None:
         raise torch.linalg.LinAlgError("damped Hessian is not positive definite; increase damp")
     return upper.to(torch.float32), dead
@@ -217,7 +226,7 @@ def _prepare(weight: Tensor, hessian: Tensor, act_order: bool, damp: float) -> t
     w[:, torch.diag(h) == 0] = 0.0
     cols = w.shape[1]
     perm = torch.argsort(torch.diag(h), descending=True) if act_order else torch.arange(cols, device=w.device)
-    hinv, _ = damped_inverse_cholesky(h[perm][:, perm], damp)
+    hinv, _ = damped_inverse_cholesky(h[perm.unsqueeze(1), perm], damp)
     return w, perm, w[:, perm].T.contiguous(), hinv
 
 

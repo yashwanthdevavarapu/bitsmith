@@ -101,7 +101,7 @@ def run_hf_sweep(
     transformers, _ = _require_hf()
     tok = transformers.AutoTokenizer.from_pretrained(model_id)
     torch_dtype = getattr(torch, dtype)
-    model = transformers.AutoModelForCausalLM.from_pretrained(model_id, dtype=torch_dtype).to(device).eval()
+    model = transformers.AutoModelForCausalLM.from_pretrained(model_id, dtype=torch_dtype).eval()
     test = wikitext2_tokens(tok, "test", eval_tokens)
     train = wikitext2_tokens(tok, "train", 200_000)
     calib = calibration_batches(train, n_calib, calib_len)
@@ -130,6 +130,7 @@ def run_hf_sweep(
         timing_input=test[:window].unsqueeze(0),
         progress=progress,
         on_model=measure,
+        device=device,  # the source model stays on the CPU
     )
     n_params = sum(p.numel() for p in model.parameters())
     return HFResult(model_id, n_params, int(test.numel()), points, decode, decode_fused, device, dtype)
