@@ -179,7 +179,7 @@ def test_backend_switching() -> None:
     assert model(x).shape == (2, 10)
     assert set_backend(model, "reference") == 2
     q8 = QLinear.from_linear(_linear(), "int8")
-    with pytest.raises(ValueError, match="needs int4, int3 or int2 weights"):
+    with pytest.raises(ValueError, match="needs int4, int3, int2, nf4 or mxfp4 weights"):
         q8.set_backend("triton")
     with pytest.raises(ValueError, match="backend must be"):
         q8.set_backend("cuda")
@@ -199,6 +199,10 @@ def test_int3_and_int2_codec_validation() -> None:
     assert QLinear.from_linear(_linear(), "int2", 64).supports_triton()
     assert not QLinear.from_linear(_linear(), "int3", 16).supports_triton()  # group too small
     assert not QLinear.from_linear(_linear(), "int4", 32, act_bits=8).supports_triton()
+    assert QLinear.from_linear(_linear(), "nf4", 64).supports_triton()  # table formats, ADR 0022
+    assert QLinear.from_linear(_linear(), "mxfp4").supports_triton()
+    assert not QLinear.from_linear(_linear(), "nf4", 16).supports_triton()
+    assert not QLinear.from_linear(_linear(), "mxint8").supports_triton()
 
 
 @pytest.mark.parametrize("bits", [3, 2])

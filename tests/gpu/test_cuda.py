@@ -81,7 +81,7 @@ needs_triton = pytest.mark.skipif(not triton_available(), reason="needs Triton")
 
 @needs_triton
 @pytest.mark.parametrize("rows", [1, 3, 8, 9, 64, 300])
-@pytest.mark.parametrize("scheme", ["int4", "int4-sym", "int3", "int2"])
+@pytest.mark.parametrize("scheme", ["int4", "int4-sym", "int3", "int2", "nf4", "mxfp4"])
 @pytest.mark.parametrize("group", [32, 64, 128])
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
 def test_triton_kernel_matches_reference(rows: int, scheme: str, group: int, dtype: torch.dtype) -> None:
@@ -97,7 +97,7 @@ def test_triton_kernel_matches_reference(rows: int, scheme: str, group: int, dty
 
 
 @needs_triton
-@pytest.mark.parametrize("scheme", ["int4", "int3", "int2"])
+@pytest.mark.parametrize("scheme", ["int4", "int3", "int2", "nf4", "mxfp4"])
 def test_triton_kernel_handles_padding_and_batches(scheme: str) -> None:
     lin = nn.Linear(100, 48).to(CUDA, torch.float16)  # 100 is not a multiple of the group
     q = QLinear.from_linear(lin, scheme, 64)
@@ -228,6 +228,26 @@ def test_int8_fused_input_scale_matches_separate_multiply(dtype: torch.dtype) ->
     codes_ref, scale_ref = quantize_rows_int8(x * s.to(dtype))
     torch.testing.assert_close(scale, scale_ref, rtol=0, atol=0)
     assert torch.equal(codes[:40], codes_ref)
+
+
+@needs_triton
+@pytest.mark.parametrize("scheme", ["nf4", "mxfp4"])
+@pytest.mark.parametrize("in_features", [320, 100])  # 100 is not a multiple of the group
+def test_table_formats_dequantize_exactly(scheme: str, in_features: int) -> None:
+    """The levels written into the kernels are the codec's levels, bit for bit, for all 16 codes."""
+    from bitsmith.kernels import int4_dequantize
+
+    lin = nn.Linear(in_features, 72).to(CUDA)
+    q = QLinear.from_linear(lin, scheme, 64)
+    q.qweight.copy_(torch.randint(0, 256, q.qweight.shape, dtype=torch.uint8, device=CUDA))  # every code
+    bufs = q.packed_buffers()
+    grid, group = ("nf4", 64) if scheme == "nf4" else ("fp4", 32)
+    w = int4_dequantize(bufs["qweight"], bufs["scale"], None, in_features, group, torch.float32, grid=grid)
+    assert torch.equal(w, q.dequantized_weight(torch.float32))
+    with pytest.raises(ValueError, match="no zero point"):
+        int4_dequantize(bufs["qweight"], bufs["scale"], bufs["scale"], in_features, group, grid=grid)
+    with pytest.raises(ValueError, match="grid"):
+        int4_dequantize(bufs["qweight"], bufs["scale"], None, in_features, group, grid="nf5")
 
 
 @needs_triton

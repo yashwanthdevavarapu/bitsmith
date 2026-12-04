@@ -12,7 +12,8 @@ Storage layout (same as ``Int4Codec``)::
     zero     uint8   (N, K / G)   absent for symmetric weights
 
 Inside a tile the two nibbles are split and re-interleaved with ``tl.join`` so the
-activations can be read contiguously.
+activations can be read contiguously. INT3, INT2 (ADR 0021), NF4 and MXFP4 (ADR 0022) share
+the kernels and only change how a tile is unpacked and decoded.
 
 Three paths, chosen by the number of activation rows ``M``:
 
@@ -86,6 +87,26 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
         return tl.reshape(q, (BLOCK_N, BLOCK_K))
 
     @triton.jit
+    def _nf4_levels(c):
+        """NF4 level of each code: the 16 table entries as a tree of selects on the code bits.
+
+        The table lives in the instructions. Reading it from memory was about 2x slower (ADR 0022).
+        """
+        b0, b1, b2, b3 = (c & 1) != 0, (c & 2) != 0, (c & 4) != 0, (c & 8) != 0
+        q0 = tl.where(b1, tl.where(b0, -0.3949175, -0.52507305), tl.where(b0, -0.6961929, -1.0))
+        q1 = tl.where(b1, tl.where(b0, 0.0, -0.09104999), tl.where(b0, -0.18477343, -0.28444135))
+        q2 = tl.where(b1, tl.where(b0, 0.33791518, 0.24611229), tl.where(b0, 0.16093017, 0.07958033))
+        q3 = tl.where(b1, tl.where(b0, 1.0, 0.7229567), tl.where(b0, 0.56261694, 0.4407098))
+        return tl.where(b3, tl.where(b2, q3, q2), tl.where(b2, q1, q0))
+
+    @triton.jit
+    def _fp4_levels(c):
+        """FP4 E2M1 value of each code. Magnitudes 0, 0.5, 1, 1.5, 2, 3, 4, 6 are stored as
+        nibbles in units of 0.5; bit 3 of the code is the sign."""
+        mag = ((0xC8643210 >> ((c & 7) * 4)) & 15).to(tl.float32) * 0.5
+        return tl.where(c >= 8, -mag, mag)
+
+    @triton.jit
     def _dequant_tile(
         w_ptr,
         s_ptr,
@@ -99,19 +120,31 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
         GROUP: tl.constexpr,
         BLOCK_N: tl.constexpr,
         BLOCK_K: tl.constexpr,
-        SYMMETRIC: tl.constexpr,
+        GRID: tl.constexpr,
         BITS: tl.constexpr,
     ):
-        """Load a (BLOCK_N, BLOCK_K) tile of packed weights and return it dequantized in fp32."""
-        q = _unpack_tile(w_ptr, offs_n, mask_n, k0, K, stride_wn, BITS, BLOCK_N, BLOCK_K).to(tl.float32)
-        if SYMMETRIC:
-            q = tl.where(q >= 8, q - 16, q)
+        """Load a (BLOCK_N, BLOCK_K) tile of packed weights and return it dequantized in fp32.
+
+        GRID: 0 = (code - zero) * scale, 1 = signed code * scale, 2 = NF4 level * scale,
+        3 = FP4 level * 2^e with a one-byte exponent per group (MXFP4).
+        """
+        c = _unpack_tile(w_ptr, offs_n, mask_n, k0, K, stride_wn, BITS, BLOCK_N, BLOCK_K)
+        if GRID == 2:
+            q = _nf4_levels(c)
+        elif GRID == 3:
+            q = _fp4_levels(c)
+        elif GRID == 1:
+            q = tl.where(c >= 8, c - 16, c).to(tl.float32)
+        else:
+            q = c.to(tl.float32)
         G_TILE: tl.constexpr = BLOCK_K // GROUP
         offs_g = k0 // GROUP + tl.arange(0, G_TILE)
         mask_g = mask_n[:, None] & (offs_g < K // GROUP)[None, :]
-        s = tl.load(s_ptr + offs_n[:, None] * stride_sn + offs_g[None, :], mask=mask_g, other=0.0)
+        s = tl.load(s_ptr + offs_n[:, None] * stride_sn + offs_g[None, :], mask=mask_g, other=0)
+        if GRID == 3:  # E8M0: the stored byte is the float32 exponent field
+            s = (s.to(tl.int32) << 23).to(tl.float32, bitcast=True)
         q3 = tl.reshape(q, (BLOCK_N, G_TILE, GROUP))
-        if not SYMMETRIC:
+        if GRID == 0:
             z = tl.load(z_ptr + offs_n[:, None] * stride_sn + offs_g[None, :], mask=mask_g, other=0)
             q3 = q3 - z.to(tl.float32)[:, :, None]
         w = q3 * s.to(tl.float32)[:, :, None]
@@ -137,7 +170,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
                 (64, 256, 4, 8),
             )
         ],
-        key=["M", "N", "K", "GROUP", "BITS"],
+        key=["M", "N", "K", "GROUP", "BITS", "GRID"],
     )
     @triton.jit
     def _gemv(
@@ -155,12 +188,12 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
         stride_sn,
         stride_yk,
         stride_ym,
-        BITS: tl.constexpr,  # positional, so the autotuner can key on it
+        BITS: tl.constexpr,  # BITS and GRID are positional, so the autotuner can key on them
+        GRID: tl.constexpr,
         GROUP: tl.constexpr,
         BLOCK_N: tl.constexpr,
         BLOCK_K: tl.constexpr,
         SPLIT_K: tl.constexpr,
-        SYMMETRIC: tl.constexpr,
         BLOCK_M: tl.constexpr,
         SLOTS: tl.constexpr,
     ):
@@ -188,7 +221,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
                 GROUP,
                 BLOCK_N,
                 BLOCK_K,
-                SYMMETRIC,
+                GRID,
                 BITS,
             )
             kk = k0 + offs_k
@@ -233,7 +266,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
                 (128, 256, 8, 3),
             )
         ],
-        key=["M", "N", "K", "GROUP", "BITS"],
+        key=["M", "N", "K", "GROUP", "BITS", "GRID"],
     )
     @triton.jit
     def _gemm(
@@ -250,12 +283,12 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
         stride_wn,
         stride_sn,
         stride_ym,
-        BITS: tl.constexpr,  # positional, so the autotuner can key on it
+        BITS: tl.constexpr,  # BITS and GRID are positional, so the autotuner can key on them
+        GRID: tl.constexpr,
         GROUP: tl.constexpr,
         BLOCK_K: tl.constexpr,
         BLOCK_M: tl.constexpr,
         BLOCK_N: tl.constexpr,
-        SYMMETRIC: tl.constexpr,
     ):
         pid_m = tl.program_id(0)
         pid_n = tl.program_id(1)
@@ -279,7 +312,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
                 GROUP,
                 BLOCK_N,
                 BLOCK_K,
-                SYMMETRIC,
+                GRID,
                 BITS,
             )
             kk = k0 + offs_k
@@ -306,7 +339,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
                 (8, 512, 4),
             )
         ],
-        key=["N", "K", "GROUP", "BITS"],
+        key=["N", "K", "GROUP", "BITS", "GRID"],
     )
     @triton.jit
     def _dequant(
@@ -320,17 +353,17 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
         stride_wn,
         stride_sn,
         stride_on,
-        BITS: tl.constexpr,  # positional, so the autotuner can key on it
+        BITS: tl.constexpr,  # BITS and GRID are positional, so the autotuner can key on them
+        GRID: tl.constexpr,
         GROUP: tl.constexpr,
         BLOCK_N: tl.constexpr,
         BLOCK_K: tl.constexpr,
-        SYMMETRIC: tl.constexpr,
     ):
         offs_n = tl.program_id(0) * BLOCK_N + tl.arange(0, BLOCK_N)
         k0 = tl.program_id(1) * BLOCK_K
         mask_n = offs_n < N
         w = _dequant_tile(
-            w_ptr, s_ptr, z_ptr, offs_n, mask_n, k0, K, stride_wn, stride_sn, GROUP, BLOCK_N, BLOCK_K, SYMMETRIC, BITS
+            w_ptr, s_ptr, z_ptr, offs_n, mask_n, k0, K, stride_wn, stride_sn, GROUP, BLOCK_N, BLOCK_K, GRID, BITS
         )
         kk = k0 + tl.arange(0, BLOCK_K)
         mask = mask_n[:, None] & (kk < K_REAL)[None, :]
@@ -350,11 +383,19 @@ def use_dequant(rows: int, in_features: int, out_features: int) -> bool:
     return rows > GEMV_MAX_ROWS and (rows >= DEQUANT_MIN_ROWS or in_features >= out_features)
 
 
-def _check_bits(bits: int, symmetric: bool) -> None:
+def _grid_code(grid: str, bits: int, has_zero: bool) -> int:
+    """Check the weight format and return the kernels' ``GRID`` constant (see ``_dequant_tile``)."""
+    if grid not in ("int", "nf4", "fp4"):
+        raise ValueError(f"grid must be int, nf4 or fp4, not {grid!r}")
     if bits not in (2, 3, 4):
         raise ValueError(f"bits must be 4, 3 or 2, not {bits}")
-    if symmetric and bits != 4:
+    if grid != "int":
+        if bits != 4 or has_zero:
+            raise ValueError(f"{grid} weights have 4 bits and no zero point")
+        return {"nf4": 2, "fp4": 3}[grid]
+    if not has_zero and bits != 4:
         raise ValueError("only INT4 weights can be symmetric (no zero point)")
+    return 0 if has_zero else 1
 
 
 def int4_dequantize(
@@ -366,15 +407,16 @@ def int4_dequantize(
     dtype: torch.dtype = torch.float16,
     *,
     bits: int = 4,
+    grid: str = "int",
 ) -> Tensor:
-    """Unpack packed INT4, INT3 or INT2 weights to a dense ``(N, in_features)`` matrix in one kernel."""
+    """Unpack packed 4-, 3- or 2-bit weights to a dense ``(N, in_features)`` matrix in one kernel."""
     if not triton_available():
         raise RuntimeError("int4_dequantize needs Triton and a CUDA device")
-    _check_bits(bits, zero is None)
+    grid_code = _grid_code(grid, bits, zero is not None)
     n, k = qweight.shape[0], qweight.shape[1] * 8 // bits
     out = torch.empty(n, in_features, device=qweight.device, dtype=dtype)
-    grid = lambda meta: (triton.cdiv(n, meta["BLOCK_N"]), triton.cdiv(k, meta["BLOCK_K"]))  # noqa: E731
-    _dequant[grid](
+    launch = lambda meta: (triton.cdiv(n, meta["BLOCK_N"]), triton.cdiv(k, meta["BLOCK_K"]))  # noqa: E731
+    _dequant[launch](
         qweight,
         scale,
         zero if zero is not None else scale,
@@ -386,8 +428,8 @@ def int4_dequantize(
         scale.stride(0),
         out.stride(0),
         bits,
+        grid_code,
         GROUP=group_size,
-        SYMMETRIC=zero is None,
     )
     return out
 
@@ -403,8 +445,12 @@ def int4_linear(
     *,
     path: str = "auto",
     bits: int = 4,
+    grid: str = "int",
 ) -> Tensor:
     """``x @ W^T + bias`` with ``W`` stored as packed INT4 (or INT3, INT2 with ``bits``).
+
+    ``grid="nf4"`` and ``grid="fp4"`` read the 4-bit codes as NF4 levels (fp16 scale per group)
+    or MXFP4 elements (one exponent byte per group of 32), without zero points (ADR 0022).
 
     ``path="auto"``: up to ``GEMV_MAX_ROWS`` rows use the fused GEMV; above that, the
     shapes picked by :func:`use_dequant` unpack the weight once and call cuBLAS, and the
@@ -417,23 +463,22 @@ def int4_linear(
         raise TypeError("int4_linear expects fp16 or bf16 activations")
     if group_size < 32 or group_size > 128 or group_size & (group_size - 1):
         raise ValueError("the triton kernel needs a power of two group_size between 32 and 128")
-    _check_bits(bits, zero is None)
+    grid_code = _grid_code(grid, bits, zero is not None)
     lead = x.shape[:-1]
     x2 = x.reshape(-1, in_features).contiguous()
     m, n = x2.shape[0], qweight.shape[0]
     k = qweight.shape[1] * 8 // bits  # padded width, a multiple of group_size
-    symmetric = zero is None
-    z = zero if zero is not None else scale  # dummy pointer, never read when symmetric
+    z = zero if zero is not None else scale  # dummy pointer, never read without zero points
     if path not in ("auto", "fused", "dequant"):
         raise ValueError(f"path must be auto, fused or dequant, not {path!r}")
     if path == "dequant" or (path == "auto" and use_dequant(m, in_features, n)):
-        w = int4_dequantize(qweight, scale, zero, in_features, group_size, x.dtype, bits=bits)
+        w = int4_dequantize(qweight, scale, zero, in_features, group_size, x.dtype, bits=bits, grid=grid)
         return torch.nn.functional.linear(x, w, bias.to(x.dtype) if bias is not None else None)
     if m <= GEMV_MAX_ROWS and path == "auto":
         # one slot per K slice, written (or zeroed) by the kernel itself
         partial = torch.empty(SPLIT_K_MAX, m, n, device=x.device, dtype=torch.float32)
-        grid = lambda meta: (triton.cdiv(n, meta["BLOCK_N"]), meta["SPLIT_K"])  # noqa: E731
-        _gemv[grid](
+        launch = lambda meta: (triton.cdiv(n, meta["BLOCK_N"]), meta["SPLIT_K"])  # noqa: E731
+        _gemv[launch](
             x2,
             qweight,
             scale,
@@ -449,8 +494,8 @@ def int4_linear(
             partial.stride(0),
             partial.stride(1),
             bits,
+            grid_code,
             GROUP=group_size,
-            SYMMETRIC=symmetric,
             BLOCK_M=triton.next_power_of_2(m),
             SLOTS=SPLIT_K_MAX,
         )
@@ -458,8 +503,8 @@ def int4_linear(
         _sum_slots[(triton.cdiv(m * n, 1024),)](partial, y, m * n, SLOTS=SPLIT_K_MAX, BLOCK=1024)
     else:
         y = torch.empty(m, n, device=x.device, dtype=x.dtype)
-        grid_mm = lambda meta: (triton.cdiv(m, meta["BLOCK_M"]), triton.cdiv(n, meta["BLOCK_N"]))  # noqa: E731
-        _gemm[grid_mm](
+        launch = lambda meta: (triton.cdiv(m, meta["BLOCK_M"]), triton.cdiv(n, meta["BLOCK_N"]))  # noqa: E731
+        _gemm[launch](
             x2,
             qweight,
             scale,
@@ -474,9 +519,9 @@ def int4_linear(
             scale.stride(0),
             y.stride(0),
             bits,
+            grid_code,
             GROUP=group_size,
             BLOCK_K=group_size,
-            SYMMETRIC=symmetric,
         )
     if bias is not None:
         y += bias.to(y.dtype)
