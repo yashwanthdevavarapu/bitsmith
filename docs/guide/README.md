@@ -343,7 +343,16 @@ column order after the reshape. INT2 reads half the bytes of INT4 and is the fas
 decode format (up to 2.09x fp16 on 7B-sized layers); INT3 reads 25% fewer bytes than INT4
 but is slower, because the codes straddle bytes and unpacking, not memory, is the limit.
 
-Measured on an RTX 3090 at batch 1, the kernel runs at 0.94x to 1.33x the speed of fp16
+NF4 and MXFP4 are packed like INT4, but a code is an index into 16 values. Reading that table
+from memory was about 2x slower, so it is computed in registers (ADR 0022):
+
+```
+NF4    level = tree of selects on the 4 code bits           16 constants in the instructions
+MXFP4  |level| = ((0xC8643210 >> 4 (c & 7)) & 15) / 2       sign from bit 3
+       scale = float32 whose exponent field is the E8M0 byte
+```
+
+Measured on an RTX 3090 at batch 1, the INT4 kernel runs at 0.94x to 1.33x the speed of fp16
 cuBLAS and 5x to 24x faster than the reference path (see the README). It reaches about 25% of
 peak bandwidth; closing the rest of the gap needs techniques beyond this project's scope
 (weight pre-shuffling for wide vector loads, asynchronous copies, and tuned tile shapes,
