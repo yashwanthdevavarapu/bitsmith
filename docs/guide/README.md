@@ -139,17 +139,17 @@ signed: v = (n ^ 8) - 8       maps 0..7 -> 0..7 and 8..15 -> -8..-1
 
 Example: `[1, 2, -1, 7]` packs to `0x21 0x7F`.
 
-**INT3**: eight unsigned codes in three bytes. The codes form one little-endian 24-bit
-word, three bits each, stored low byte first (ADR 0014):
+**INT3**: eight unsigned codes in three bytes, as two bit planes over the whole row of `K`
+codes, so no code straddles a byte (ADR 0023):
 
 ```
-word   = v0 | v1 << 3 | v2 << 6 | ... | v7 << 21
-byte_k = (word >> 8k) & 0xFF                      k = 0, 1, 2
-v_i    = (word >> 3i) & 0b111
+byte[j]         = low two bits of v_4j .. v_4j+3, like INT2      j < K / 4
+byte[K / 4 + j] = high bits of v_8j .. v_8j+7, v_8j+i at bit i   j < K / 8
+v_i             = low_i | high_i << 2
 ```
 
-Example: `[1, 2, 3, 4, 5, 6, 7, 0]` gives `word = 0x1F58D1` and bytes `0xD1 0x58 0x1F`.
-`v2` straddles the first two bytes, which is why the word is rebuilt before shifting.
+Example: `[1, 2, 3, 4, 5, 6, 7, 0]` has low bits `1 2 3 0 1 2 3 0` and high bits
+`0 0 0 1 1 1 1 0`, which gives the bytes `0x39 0x39 0x78`.
 
 **INT2**: four unsigned codes per byte at bit offsets 0, 2, 4, 6, the ternary layout below.
 `[1, 2, 3, 0]` packs to `0x39`. INT3 and INT2 are asymmetric only, so all 8 or 4 levels
@@ -316,32 +316,33 @@ The Triton kernel does both steps in one pass:
 
 ```
 for each tile of output features n and slice of input features k:
-    load packed bytes (BLOCK_N, BLOCK_K / 2)            # 4 bits per weight from DRAM
-    lo, hi = byte & 0xF, byte >> 4                       # unpack in registers
-    q = interleave(lo, hi)                               # tl.join, back to column order
+    load packed words (BLOCK_N, BLOCK_K / 8)            # 8 codes per 32-bit word
+    c_i = (word >> 4i) & 0xF                             # unpack in registers
+    q = interleave(c_0 .. c_7)                           # tl.join, back to column order
     w = (q - zero[group]) * scale[group]                 # dequantize in registers
     acc += sum(w * x[k], axis=1)                         # GEMV; tl.dot for GEMM
 store acc in slot k of a partial buffer                 # split-K
 y = cast(((slot0 + slot1) + slot2) + slot3)              # fixed order, one kernel
 ```
 
-The GEMV serves up to 4 rows: one program dequantizes its weight tile once and multiplies
-it by every row. Each K slice writes its partial sums to its own slot and the slots are
+The GEMV serves up to 64 rows: one program dequantizes its weight tile once and multiplies
+it by every row, on tensor cores (`tl.dot`) when there is more than one. Each K slice writes its partial sums to its own slot and the slots are
 added in order afterwards, so the result is the same bits on every call (fp32 atomics
 added them in whatever order the programs finished; ADR 0021).
 
-INT3 and INT2 use the same kernels with a different tile loader:
+The weights are read as 32-bit words, and every format shares the kernels with its own tile
+loader (ADR 0023):
 
 ```
-INT2   byte -> 4 fields (b >> 0, 2, 4, 6) & 3     join(join(c0, c2), join(c1, c3))
-INT3   3 bytes -> 24-bit word -> 8 fields of 3    join(join(join(c0, c4), join(c2, c6)),
-                                                       join(join(c1, c5), join(c3, c7)))
+INT4   word -> 8 codes    (w >> 4i) & 15
+INT2   word -> 16 codes   (w >> 2i) & 3
+INT3   word of the low plane + half word of the high plane -> 16 codes
+       ((lo >> 2i) & 3) | ((hi >> i) & 1) << 2
 ```
 
-Joining fields half a word apart first, then a quarter apart, puts the codes back in
-column order after the reshape. INT2 reads half the bytes of INT4 and is the fastest
-decode format (up to 2.09x fp16 on 7B-sized layers); INT3 reads 25% fewer bytes than INT4
-but is slower, because the codes straddle bytes and unpacking, not memory, is the limit.
+`tl.join` interleaves two tiles. Joining codes half a word apart first, then a quarter
+apart, puts them back in column order after the reshape. Reading words instead of bytes
+raised INT4 from 271 to 422 GB/s.
 
 NF4 and MXFP4 are packed like INT4, but a code is an index into 16 values. Reading that table
 from memory was about 2x slower, so it is computed in registers (ADR 0022):
@@ -352,11 +353,8 @@ MXFP4  |level| = ((0xC8643210 >> 4 (c & 7)) & 15) / 2       sign from bit 3
        scale = float32 whose exponent field is the E8M0 byte
 ```
 
-Measured on an RTX 3090 at batch 1, the INT4 kernel runs at 0.94x to 1.33x the speed of fp16
-cuBLAS and 5x to 24x faster than the reference path (see the README). It reaches about 25% of
-peak bandwidth; closing the rest of the gap needs techniques beyond this project's scope
-(weight pre-shuffling for wide vector loads, asynchronous copies, and tuned tile shapes,
-as in Marlin).
+Measured on an RTX 3090 at one row, the INT4 kernel runs at 1.04x to 2.37x the speed of fp16
+cuBLAS and reaches up to 45% of peak bandwidth. At 4 rows it runs at 0.96x to 1.59x.
 
 With many rows the matmul is compute bound, and fusing stops paying: the fused GEMM's K
 tile is one group, and every block of rows dequantizes the same weights again. There
@@ -364,12 +362,12 @@ tile is one group, and every block of rows dequantizes the same weights again. T
 the same values) and calls cuBLAS:
 
 ```
-rows <= 4                       fused GEMV                 decoding, bandwidth bound
-rows >= 64  or  K >= N          unpack + cuBLAS            prefill, compute bound
-otherwise                       fused tensor core GEMM     wide layers, few rows
+rows <= 64                      fused GEMV                 decoding, one or many sequences
+rows >= 1024  or  K > N         unpack + cuBLAS            prefill, compute bound
+otherwise                       fused tensor core GEMM     K <= N, 65 to 1023 rows
 ```
 
-The thresholds come from `scripts/bench_int4_prefill.py` (ADR 0020).
+The thresholds come from `scripts/bench_int4_prefill.py` (ADR 0020 and 0023).
 
 ### Real INT8 W8A8
 

@@ -5,7 +5,7 @@
 ![python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-3776ab)
 ![pytorch](https://img.shields.io/badge/pytorch-2.2%2B-ee4c2c)
 [![CI](https://github.com/yashwanthdevavarapu/bitsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/yashwanthdevavarapu/bitsmith/actions/workflows/ci.yml)
-![tests](https://img.shields.io/badge/tests-350%20CPU%20%2B%20297%20GPU-1baf7a)
+![tests](https://img.shields.io/badge/tests-352%20CPU%20%2B%20325%20GPU-1baf7a)
 ![coverage](https://img.shields.io/badge/coverage-97%25-1baf7a)
 ![types](https://img.shields.io/badge/mypy-clean-2a78d6)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
@@ -16,7 +16,7 @@ real models, and reports what each technique actually costs:
 
 - **Formats**: INT8, group-wise INT4, INT3 and INT2, NF4, OCP FP8 (E4M3 and E5M2, bit exact), OCP
   microscaling (MXFP4, MXINT8), BitNet style ternary, and 2:4 structured sparsity
-- **Storage**: real sub-byte packing into `uint8` (INT4 nibbles, INT3 in 24-bit words, INT2,
+- **Storage**: real sub-byte packing into `uint8` (INT4 nibbles, INT3 bit planes, INT2,
   2-bit and base-3 ternary, 2:4 values plus index metadata), so checkpoints actually shrink
   on disk
 - **KV cache**: INT8 to INT2 keys and values with per-channel or per-token groups, as a
@@ -24,13 +24,13 @@ real models, and reports what each technique actually costs:
 - **Calibration**: SmoothQuant, AWQ and GPTQ (block-sequential, with activation ordering),
   with GPTQ working on INT4, INT3, INT2, NF4 and MX alike
 - **Kernels and runtime**: fused INT4, INT3, INT2, NF4 and MXFP4 dequantize + matmul in Triton (INT4 up
-  to 1.5x and INT2 up to 2.1x faster than fp16 cuBLAS at batch 1), real INT8 W8A8 on tensor
+  to 2.4x and INT2 up to 2.6x the speed of fp16 cuBLAS at batch 1), real INT8 W8A8 on tensor
   cores (prefill 1.1x to 1.4x faster than bf16 on Qwen2.5-1.5B), and CUDA graph decoding
   (1.9x to 9x faster than `generate`)
 - **Evaluation**: full WikiText-2 perplexity on models from 135M to 7B parameters, kernel timing against the
   bandwidth roofline, and a Pareto sweep
-- **Engineering**: 350 CPU tests at 97% coverage plus 297 GPU tests, CI on Linux, Windows and
-  macOS, and 22 architecture decision records
+- **Engineering**: 352 CPU tests at 97% coverage plus 325 GPU tests, CI on Linux, Windows and
+  macOS, and 23 architecture decision records
 
 The core library depends only on `torch` and `numpy`.
 
@@ -226,7 +226,9 @@ Full tables: [`results/kv_nf4_*.txt`](results).
 
 The reference runtime unpacks the whole weight before each matmul, so it is 5x to 20x
 slower than fp16. The Triton kernel ([`kernels/int4_triton.py`](src/bitsmith/kernels/int4_triton.py))
-dequantizes in registers instead. Times are CUDA graph replays of a single layer, batch 1:
+dequantizes in registers instead. This section is the first version of the kernel (v0.2.0);
+the current one is 1.5x to 1.8x faster on 7B layers, see
+[fused low-bit layers](#speed-fused-low-bit-layers). CUDA graph replays of a single layer, batch 1:
 
 ![Fused INT4 kernel vs fp16 cuBLAS](docs/assets/kernels_rtx3090.png)
 
@@ -241,9 +243,8 @@ dequantizes in registers instead. Times are CUDA graph replays of a single layer
 
 At batch 1 the kernel is up to 1.33x faster than cuBLAS on 4 of 6 layers and within 6% on
 the other two, while reading 3.8x fewer weight bytes, and it is 5x to 24x faster than the
-reference path. It reaches about 25% of the 3090's 936 GB/s,
-against 70% for cuBLAS fp16, so a hand-tuned CUDA kernel (as in Marlin) would be several
-times faster still. At 512 rows (prefill) it is about 2x slower than cuBLAS. Full data:
+reference path. It reached about 25% of the 3090's 936 GB/s,
+against 70% for cuBLAS fp16; the current version reaches up to 45%. At 512 rows (prefill) it is about 2x slower than cuBLAS. Full data:
 [`results/kernels_rtx3090.txt`](results/kernels_rtx3090.txt).
 
 ### Speed: end to end decoding with CUDA graphs
@@ -274,74 +275,47 @@ graph and replays it per token. Greedy decoding, 64-token prompt, 128 new tokens
   A second run gave the same picture but absolute tokens/s that differed by up to 2x, so
   compare rows within one run, not across them.
 
-### Speed: INT4, INT3 and INT2 decoding
+### Speed: fused low-bit layers
 
-The fused kernels read INT3 and INT2 weights too (ADR 0021): the same GEMV and GEMM, with a
-tile loader for each width. Single layers at group 64, CUDA graph replay, speed against
-fp16 cuBLAS ([`results/lowbit_kernels_rtx3090_shared.txt`](results/lowbit_kernels_rtx3090_shared.txt)):
+Every low-bit format runs on the same fused kernels (ADR 0021, 0022, 0023). They read the
+packed weights as 32-bit words, store INT3 as two bit planes so no code straddles a byte, and
+multiply small batches on tensor cores. Single layers at group 64, CUDA graph replay, speed
+against fp16 cuBLAS over six layer shapes
+([`results/fused_kernels_rtx3090_shared.txt`](results/fused_kernels_rtx3090_shared.txt)):
 
-![INT4, INT3 and INT2 layers against fp16](docs/assets/lowbit_kernels_rtx3090.png)
+![Fused kernels before and after, against fp16](docs/assets/kernel_gain_rtx3090.png)
 
-| Rows | INT4 | INT3 | INT2 |
-|-----:|-----:|-----:|-----:|
-| 1 | 1.00x to 1.51x | 0.57x to 0.88x | **1.00x to 2.09x** |
-| 4 | 0.52x to 0.83x | 0.37x to 0.62x | 0.66x to 0.90x |
+| Rows | INT4 | NF4 | MXFP4 | INT3 | INT2 |
+|-----:|-----:|----:|------:|-----:|-----:|
+| 1 | **1.04x to 2.37x** | 1.04x to 1.44x | 1.02x to 2.12x | 1.04x to 1.82x | **1.03x to 2.64x** |
+| 4 | 0.96x to 1.59x | 0.96x to 1.07x | 0.96x to 1.37x | 0.93x to 1.33x | 1.00x to 1.75x |
+| 16 | 1.00x to 1.76x | 0.97x to 1.16x | 1.04x to 1.56x | 1.00x to 1.38x | 1.04x to 1.88x |
 
-Whole models, greedy decoding from a CUDA graph, 64-token prompt, 128 new tokens
-([`results/decode_lowbit_rtx3090_shared.txt`](results/decode_lowbit_rtx3090_shared.txt)):
+1. **Larger layers gain most.** The best numbers are on 7B-sized MLP layers. The smallest
+   layer (1536 x 1536) stays at fp16 speed, because launching the kernels takes most of its
+   time.
+2. **Small batches now beat fp16** on the larger layers in every format but NF4, which is
+   about even. Before ADR 0023 all formats were slower than fp16 at 4 rows.
+3. **INT3 went from slower than fp16 (0.57x to 0.88x at one row) to as much as 1.82x
+   faster** with the new layout, at the same 3 bits per weight.
+4. **NF4 is the most accurate 4-bit format but the slowest of the three.** Its 16 levels come
+   from a tree of selects, and that work is the limit, not memory.
 
-| Model | bf16 | INT4 | INT3 | INT2 |
-|-------|-----:|-----:|-----:|-----:|
-| SmolLM2-135M | 306 tok/s | 262 tok/s, 0.86x | 247 tok/s, 0.81x | 279 tok/s, 0.91x |
-| Qwen2.5-0.5B | 271 tok/s | 250 tok/s, 0.93x | 214 tok/s, 0.79x | **283 tok/s, 1.04x** |
+Whole models, greedy decoding from a CUDA graph, 64-token prompt, 128 new tokens. **These
+were measured with the kernels before ADR 0023** and have not been re-measured yet
+([INT4, NF4, MXFP4](results/decode_table_rtx3090_shared.txt),
+[INT3, INT2](results/decode_lowbit_rtx3090_shared.txt)); speed against bf16 in the same run:
 
-1. **INT2 is the fastest format.** It reads half the bytes of INT4 and its 2-bit fields
-   never straddle a byte: 1.00x to 1.38x faster than INT4 per layer, and on Qwen2.5-0.5B it
-   decodes faster than bf16. Its quality still needs GPTQ (see the accuracy tables).
-2. **INT3 is slower than INT4** although it reads 25% fewer bytes. Each code can straddle a
-   byte, so the kernel is bound by unpacking work (65 to 92 GB/s on the larger layers,
-   against 160 to 271 GB/s for INT4). A layout with a 2-bit and a 1-bit plane is on the
-   roadmap.
-3. **These small models are bound by more than weights.** Embeddings, norms and attention
-   stay in bf16 and take a fixed share of each step, so a 2x faster layer gives a few
-   percent end to end. The layer table is the better guide for 7B-sized models.
-4. **Deterministic.** Graph replay and eager decoding give the same tokens in every run:
-   the GEMV adds its split-K partial sums in a fixed order instead of with atomics, which
-   also launches one kernel fewer per layer and made INT4 decoding 8% to 10% faster than
-   the earlier run.
-5. **Batches of 4 are still below fp16.** One program now dequantizes each weight tile
-   once for all 4 rows (1.1x to 2.3x faster than before), but the multiply runs on CUDA
-   cores. Small batches need a tensor core GEMV.
+| Model | INT4 | NF4 | MXFP4 | INT3 | INT2 |
+|-------|-----:|----:|------:|-----:|-----:|
+| SmolLM2-135M | 0.86x | 0.85x | 0.84x | 0.81x | 0.91x |
+| Qwen2.5-0.5B | 0.92x | 0.91x | 0.91x | 0.79x | **1.04x** |
+| Qwen2.5-1.5B | **1.07x** | 0.98x | **1.06x** | not run | not run |
 
-### Speed: NF4 and MXFP4 decoding
-
-NF4 and MXFP4 run on the same fused kernels (ADR 0022). Their 16-value tables are computed
-in registers, because reading them from memory was about 2x slower. Single layers, CUDA
-graph replay, speed against fp16 cuBLAS
-([`results/table_kernels_rtx3090_shared.txt`](results/table_kernels_rtx3090_shared.txt)):
-
-![INT4, NF4 and MXFP4 layers against fp16](docs/assets/table_kernels_rtx3090.png)
-
-| Rows | INT4 | NF4 | MXFP4 |
-|-----:|-----:|----:|------:|
-| 1 | 1.00x to 1.57x | 0.98x to 1.26x | 1.00x to 1.45x |
-| 4 | 0.52x to 0.78x | 0.50x to 0.78x | 0.59x to 0.82x |
-| 16 | 0.46x to 0.88x | 0.44x to 0.88x | 0.46x to 0.88x |
-
-Whole models, greedy decoding from a CUDA graph, 64-token prompt, 128 new tokens
-([`results/decode_table_rtx3090_shared.txt`](results/decode_table_rtx3090_shared.txt)):
-
-| Model | bf16 | INT4 | NF4 | MXFP4 |
-|-------|-----:|-----:|----:|------:|
-| SmolLM2-135M | 307 tok/s | 264 tok/s, 0.86x | 262 tok/s, 0.85x | 258 tok/s, 0.84x |
-| Qwen2.5-0.5B | 273 tok/s | 252 tok/s, 0.92x | 249 tok/s, 0.91x | 249 tok/s, 0.91x |
-| Qwen2.5-1.5B | 144 tok/s | **154 tok/s, 1.07x** | 142 tok/s, 0.98x | **153 tok/s, 1.06x** |
-
-1. **The gain grows with model size.** INT4 and MXFP4 decode Qwen2.5-1.5B slightly faster
-   than bf16; the smaller models are still slower. Decoding the 7B model from a CUDA graph
-   has not been measured.
-2. **NF4 trades a little speed for quality.** It is the most accurate 4-bit format and
-   decodes within 2% of bf16 speed on Qwen2.5-1.5B.
+Embeddings, norms and attention stay in bf16 and take a fixed share of each step, so a much
+faster layer gives a smaller gain end to end. Graph replay and eager decoding give the same
+tokens in every run. `GraphDecoder(model, max_len, batch_size=8)` decodes several prompts of
+equal length together.
 
 ### Speed: real INT8 W8A8
 
@@ -407,24 +381,21 @@ before the INT4 change, had W8A8 at 1.19x to 1.39x and INT4 at 0.37x to 0.51x.
 
 ### Speed: INT4 prefill, unpack once and call cuBLAS
 
-With many rows the fused INT4 GEMM is compute bound and dequantizes the same weights for
-every block of rows. For those shapes `int4_linear` now unpacks the weight once with a
-Triton kernel and calls cuBLAS (ADR 0020). The switch point comes from measuring six layer
-shapes at 16 to 4096 rows ([`results/int4_prefill_rtx3090_shared.txt`](results/int4_prefill_rtx3090_shared.txt)):
+With many rows the matmul is compute bound, and a fused kernel dequantizes the same weights
+for every block of rows. Unpacking the weight once and calling cuBLAS (ADR 0020) wins there.
+`int4_linear` picks one of three paths from a measured table of six layer shapes
+([`results/int4_rows_rtx3090_shared.txt`](results/int4_rows_rtx3090_shared.txt)):
 
-| Rows | Fused GEMM vs fp16 | Unpack + cuBLAS vs fp16 |
-|-----:|-------------------:|------------------------:|
-| 64 | 0.18x to 0.59x | 0.48x to 0.81x |
-| 512 | 0.29x to 0.50x | 0.82x to 0.88x |
-| 2048 | 0.34x to 0.48x | 0.87x to 0.95x |
-| 4096 | 0.43x to 0.51x | 0.93x to 1.09x |
+| Rows | Path | Fastest path vs fp16 |
+|-----:|------|---------------------:|
+| 16 | GEMV | 1.00x to 1.75x |
+| 64 | GEMV | 0.81x to 1.03x |
+| 128 to 512 | fused GEMM if the layer is not wider than it is long, else unpack + cuBLAS | 0.68x to 1.04x |
+| 1024 to 4096 | unpack + cuBLAS | 0.87x to 1.03x |
 
-![INT4 layers: fused GEMM against unpack + cuBLAS](docs/assets/int4_prefill_rtx3090.png)
-
-From 256 rows on, INT4 layers are 1.6x to 3.1x faster than before. In whole models (table
-above) INT4 prefill went from 0.37x to 0.70x of bf16 to 0.62x to 1.01x. Below 64 rows the
-fused GEMM still wins on wide layers, so the rule is per shape: unpack when there are 64 rows or more, or when the layer is not wider than it is long. Decoding
-keeps the fused GEMV.
+The last column is the fastest path measured for each shape; the simple rule picks a slower
+one for a few shapes between 64 and 1024 rows. The whole-model prefill numbers above were
+measured before ADR 0023.
 
 ![bitsmith hf on Qwen2.5-1.5B](docs/assets/terminal_hf.png)
 
@@ -619,7 +590,7 @@ examples/      01 quickstart, 02 calibration, 03 roofline, 04 real model
 scripts/       reproduce.py, make_figures.py, bench_kernels.py, bench_int8.py, bench_decode.py,
                bench_prefill.py, bench_int4_prefill.py, bench_lowbit.py, bench_gptq.py,
                kv_channel_stats.py
-docs/          guide/ (math, layouts, kernel), adr/ (22 decision records), assets/ (figures)
+docs/          guide/ (math, layouts, kernel), adr/ (23 decision records), assets/ (figures)
 results/       every committed number, as JSON and text
 .github/       CI, benchmark and release workflows, issue and PR templates
 ```
@@ -630,7 +601,7 @@ results/       every committed number, as JSON and text
 make check       # ruff lint + format check, mypy, pytest
 make test-fast   # skip the slow end to end tests
 make coverage    # HTML coverage report
-pytest tests/gpu # on a CUDA machine: 297 GPU tests
+pytest tests/gpu # on a CUDA machine: 325 GPU tests
 ```
 
 What the tests pin down, beyond "it runs":
@@ -676,7 +647,7 @@ Recorded in [`docs/adr/`](docs/adr/README.md):
 | [0011](docs/adr/0011-lookup-and-microscaling-formats.md) | NF4 table computed from the normal quantiles; MX formats follow OCP MX v1.0 exactly, clipping included |
 | [0012](docs/adr/0012-gptq-on-grid-formats.md) | GPTQ on any block-scale grid through a small `TableCodec` interface |
 | [0013](docs/adr/0013-fast-gptq-loop.md) | GPTQ loop on transposed weights with two-level lazy updates and CUDA graph replay; float32 Hessian factor on GPUs |
-| [0014](docs/adr/0014-int3-int2-packing.md) | INT3 and INT2 are asymmetric only; INT3 packs 8 codes into a 24-bit word |
+| [0014](docs/adr/0014-int3-int2-packing.md) | INT3 and INT2 are asymmetric only; INT3 layout replaced by 0023 |
 | [0015](docs/adr/0015-kv-cache-quantization.md) | KV cache with per-channel keys and per-token values; evaluated in chunks that match token-by-token decoding exactly |
 | [0016](docs/adr/0016-cuda-graph-decoding.md) | decode with a static cache and the one-token step replayed from a CUDA graph |
 | [0017](docs/adr/0017-int8-w8a8-backend.md) | real W8A8 on `torch._int_mm`, with the same activation codes as the simulated path |
@@ -685,6 +656,7 @@ Recorded in [`docs/adr/`](docs/adr/README.md):
 | [0020](docs/adr/0020-int4-prefill-dequantize-then-cublas.md) | INT4 with many rows unpacks the weight once and calls cuBLAS, switch point measured per shape |
 | [0021](docs/adr/0021-fused-int3-int2-kernels.md) | fused INT3 and INT2 kernels from one tile loader; the GEMV serves all rows and adds split-K sums in a fixed order |
 | [0022](docs/adr/0022-nf4-mxfp4-kernels.md) | fused NF4 and MXFP4 kernels that compute their tables in registers instead of reading them from memory |
+| [0023](docs/adr/0023-word-loads-int3-planes-batched-gemv.md) | weights read as 32-bit words, INT3 as two bit planes, and small batches on tensor cores |
 
 ## Reproducing everything
 
@@ -700,8 +672,10 @@ numbers are deterministic for a given PyTorch version; timings depend on the mac
 
 ## Limitations
 
-- The fused kernel reaches about 25% of peak bandwidth; production CUDA kernels go further.
-- CUDA graph decoding (`GraphDecoder`) is batch 1 and greedy only, with a 16-bit cache.
+- The fused INT4 kernel reaches at most 45% of peak bandwidth; fp16 cuBLAS reaches 78%.
+- Whole-model decode and prefill speeds were measured before the kernels of ADR 0023.
+- CUDA graph decoding (`GraphDecoder`) is greedy only, with a 16-bit cache, and a batch needs prompts of
+  equal length.
 - The INT8 backend is slower than fp16 on small layers at 1 to 16 rows; activations are
   quantized in a separate kernel rather than inside the previous layer. End to end it only
   pays off on larger models: prefill is at or below bf16 speed on the 135M and 0.5B models.
