@@ -36,10 +36,21 @@ def test_eager_static_decode_matches_generate() -> None:
     assert torch.equal(dec.generate(prompt, 1), ref[:, :1])
 
 
+@torch.no_grad()
+def test_batch_decode_matches_each_sequence_alone() -> None:
+    m = _tiny_llama()
+    prompts = torch.randint(0, 64, (3, 7), generator=torch.Generator().manual_seed(2))
+    alone = torch.cat([GraphDecoder(m, 32).generate(p[None], 12) for p in prompts])
+    assert len({tuple(r) for r in alone.tolist()}) > 1  # the sequences differ, so a mix-up would show
+    assert torch.equal(GraphDecoder(m, 32, batch_size=3).generate(prompts, 12), alone)
+
+
 def test_decoder_validation() -> None:
     m = _tiny_llama()
     with pytest.raises(ValueError, match="CUDA"):
         GraphDecoder(m, 16, use_graph=True)
+    with pytest.raises(ValueError, match="batch_size"):
+        GraphDecoder(m, 16, batch_size=0)
     dec = GraphDecoder(m, 16)
     with pytest.raises(ValueError, match="shape"):
         dec.generate(torch.zeros(2, 3, dtype=torch.long), 2)

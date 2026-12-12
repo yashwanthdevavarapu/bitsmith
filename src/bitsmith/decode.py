@@ -12,7 +12,8 @@ each replay. The next token is picked on the GPU (``argmax``) and copied straigh
 input buffer, so the loop never waits for the host. On the CPU, or with
 ``use_graph=False``, the same step runs eagerly, which keeps the logic testable anywhere.
 
-Requires the ``hf`` extra. Batch size 1, greedy only.
+A batch holds prompts of one length (there is no padding mask). Requires the ``hf`` extra.
+Greedy only.
 """
 
 from __future__ import annotations
@@ -26,19 +27,25 @@ from torch import Tensor, nn
 
 
 class GraphDecoder:
-    """Greedy decoder for a Hugging Face causal LM with a static cache of ``max_len`` tokens."""
+    """Greedy decoder for a Hugging Face causal LM with a static cache of ``max_len`` tokens.
 
-    def __init__(self, model: nn.Module, max_len: int, *, use_graph: bool | None = None) -> None:
+    The graph and the cache are built for ``batch_size`` sequences decoded together.
+    """
+
+    def __init__(self, model: nn.Module, max_len: int, *, batch_size: int = 1, use_graph: bool | None = None) -> None:
         from transformers import StaticCache
 
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
         self.model = model
+        self.batch_size = batch_size
         self.device = next(model.parameters()).device
         self.max_len = max_len
         self.use_graph = self.device.type == "cuda" if use_graph is None else use_graph
         if self.use_graph and self.device.type != "cuda":
             raise ValueError("CUDA graphs need the model on a CUDA device")
         self.cache = StaticCache(config=model.config, max_cache_len=max_len)  # type: ignore[arg-type]
-        self._ids = torch.zeros(1, 1, dtype=torch.long, device=self.device)
+        self._ids = torch.zeros(batch_size, 1, dtype=torch.long, device=self.device)
         self._pos = torch.zeros(1, dtype=torch.long, device=self.device)
         self._graph: torch.cuda.CUDAGraph | None = None
         self._logits: Tensor | None = None
@@ -63,16 +70,16 @@ class GraphDecoder:
 
     @torch.no_grad()
     def generate(self, prompt: Tensor, new_tokens: int) -> Tensor:
-        """Greedy continuation of ``prompt`` (shape ``(1, T)``): returns ``(1, new_tokens)`` ids."""
-        if prompt.dim() != 2 or prompt.shape[0] != 1:
-            raise ValueError("prompt must have shape (1, T)")
+        """Greedy continuation of ``prompt`` (``(batch_size, T)`` ids): ``(batch_size, new_tokens)`` ids."""
+        if prompt.dim() != 2 or prompt.shape[0] != self.batch_size:
+            raise ValueError(f"prompt must have shape ({self.batch_size}, T)")
         n = prompt.shape[1]
         if new_tokens < 1 or n + new_tokens > self.max_len:
             raise ValueError(f"need 1 <= new_tokens and prompt + new_tokens <= max_len ({self.max_len})")
         self.cache.reset()  # zeroes the buffers in place, so captured addresses stay valid
         prompt = prompt.to(self.device)
         out = self.model(prompt, cache_position=torch.arange(n, device=self.device), past_key_values=self.cache)
-        tokens = torch.empty(1, new_tokens, dtype=torch.long, device=self.device)
+        tokens = torch.empty(self.batch_size, new_tokens, dtype=torch.long, device=self.device)
         tokens[:, 0] = out.logits[:, -1].argmax(-1)
         if self.use_graph and self._graph is None and new_tokens > 1:
             self._ids.copy_(tokens[:, :1])
@@ -94,7 +101,7 @@ class GraphDecoder:
 
 
 def tokens_per_s(fn: Any, new_tokens: int, repeats: int = 3, cuda: bool = True) -> float:
-    """Median tokens/s of ``fn()`` producing ``new_tokens`` tokens; the first run is a warm-up."""
+    """Median tokens/s of ``fn()`` producing ``new_tokens`` tokens (over all sequences); the first run is a warm-up."""
     rates = []
     for i in range(repeats + 1):
         if cuda:
