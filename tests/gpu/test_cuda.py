@@ -139,10 +139,30 @@ def test_int4_prefill_paths_agree(rows: int, bits: int) -> None:
     dense = int4_linear(*args, path="dequant", bits=bits)
     assert dense.shape == fused.shape == (rows, 48)
     assert sqnr_db(fused.float(), dense.float()) > 40
+    if rows <= 256:
+        assert sqnr_db(int4_linear(*args, path="gemv", bits=bits).float(), dense.float()) > 40
+    else:
+        with pytest.raises(ValueError, match="at most 256 rows"):
+            int4_linear(*args, path="gemv", bits=bits)
     with pytest.raises(ValueError, match="path"):
         int4_linear(*args, path="cublas", bits=bits)
     with pytest.raises(ValueError, match="bits"):
         int4_linear(*args, bits=5)
+
+
+@needs_triton
+@pytest.mark.parametrize("scheme", ["int4", "int3", "int2", "nf4", "mxfp4"])
+@pytest.mark.parametrize("rows", [2, 5, 16, 17, 64])
+def test_batched_gemv_matches_reference(scheme: str, rows: int) -> None:
+    """More than one row runs on tensor cores, padded to a power of two of at least 16 rows."""
+    torch.manual_seed(0)
+    q = QLinear.from_linear(nn.Linear(1344, 200, device=CUDA, dtype=torch.bfloat16), scheme, 64)
+    x = torch.randn(rows, 1344, device=CUDA, dtype=torch.bfloat16)
+    ref = q(x)
+    q.set_backend("triton")
+    out = q(x)
+    assert sqnr_db(ref.float(), out.float()) > 35
+    assert torch.equal(q(x), out)  # fixed summation order: the same bits on every call
 
 
 @needs_triton
@@ -166,8 +186,9 @@ def test_triton_kernel_validation() -> None:
         int4_linear(torch.randn(1, 64, device=CUDA).half(), bufs["qweight"], bufs["scale"], bufs["zero"], 64, 48)
 
 
+@pytest.mark.parametrize("batch", [1, 4])
 @pytest.mark.parametrize("backend", ["none", "reference", "triton"])
-def test_graph_decode_matches_eager(backend: str) -> None:
+def test_graph_decode_matches_eager(backend: str, batch: int) -> None:
     """Replaying the captured decode step gives the same tokens as running it eagerly."""
     transformers = pytest.importorskip("transformers")
     from bitsmith.decode import GraphDecoder
@@ -188,9 +209,9 @@ def test_graph_decode_matches_eager(backend: str) -> None:
     if backend != "none":
         quantize_model(m, scheme="int4", group_size=64, exclude=["lm_head"])
         set_backend(m, backend)
-    prompt = torch.randint(0, 128, (1, 9), device=CUDA)
-    eager = GraphDecoder(m, 64, use_graph=False).generate(prompt, 20)
-    graph = GraphDecoder(m, 64, use_graph=True)
+    prompt = torch.randint(0, 128, (batch, 9), device=CUDA)
+    eager = GraphDecoder(m, 64, batch_size=batch, use_graph=False).generate(prompt, 20)
+    graph = GraphDecoder(m, 64, batch_size=batch, use_graph=True)
     assert torch.equal(graph.generate(prompt, 20), eager)
     assert torch.equal(graph.generate(prompt, 20), eager)  # replay again after a reset
 

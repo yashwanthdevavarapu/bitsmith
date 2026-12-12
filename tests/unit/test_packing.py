@@ -133,10 +133,16 @@ def test_sparse_rejects_bad_shapes() -> None:
 
 # INT3 and INT2 -----------------------------------------------------------------------
 def test_int3_known_layout() -> None:
-    # word = 1 | 2 << 3 | 3 << 6 | ... | 7 << 18 = 0x1F58D1, stored low byte first
+    # low bits 1 2 3 0 | 1 2 3 0 -> 0x39 0x39; high bits 0 0 0 1 1 1 1 0 -> 0x78
     packed = pack_int3(torch.tensor([1, 2, 3, 4, 5, 6, 7, 0]))
-    assert packed.tolist() == [0xD1, 0x58, 0x1F]
+    assert packed.tolist() == [0x39, 0x39, 0x78]
     assert pack_int3(torch.full((8,), 7)).tolist() == [0xFF, 0xFF, 0xFF]
+
+
+def test_int3_planes_cover_the_whole_row() -> None:
+    codes = torch.zeros(16, dtype=torch.int64)
+    codes[9] = 0b110  # low bits in byte 9 // 4, high bit in byte 16 / 4 + 9 // 8
+    assert pack_int3(codes).tolist() == [0, 0, 0b10 << 2, 0, 0, 1 << 1]
 
 
 def test_int2_known_layout() -> None:
