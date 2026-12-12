@@ -62,6 +62,8 @@ uses Semantic Versioning.
   (`results/table_kernels_rtx3090_shared.*`, `results/decode_table_rtx3090_shared.*`).
 - Qwen2.5-7B results on the full WikiText-2 test split (`results/gpu*_qwen2.5_7b.*`): NF4 +
   GPTQ costs 2.1% perplexity at 3.8x compression.
+- `GraphDecoder(batch_size=...)` decodes several prompts of equal length together, and
+  `scripts/bench_decode.py --batches` times it.
 - `scripts/bench_lowbit.py --schemes` picks the formats to time.
 - `int8_linear(input_scale=...)`: the SmoothQuant or AWQ input scale is applied inside the
   fused quantization kernel, bit for bit equal to multiplying first; the `int8` backend
@@ -82,6 +84,12 @@ uses Semantic Versioning.
 
 ### Changed
 
+- The fused kernels read packed weights as 32-bit words and run 2 to 64 rows on tensor cores
+  (ADR 0023): INT4 layers are up to 2.37x the speed of fp16 at one row (1.57x before) and up
+  to 1.59x at 4 rows (0.83x before). New switch points between the INT4 paths.
+- INT3 is stored as two bit planes instead of 24-bit words, at the same size: up to 1.82x the
+  speed of fp16 (0.88x before). Packed INT3 tensors from earlier development versions must be
+  quantized again.
 - The INT4 GEMV handles up to 4 rows in one program and dequantizes each weight tile once
   for all of them: 1.1x to 2.3x faster at 4 rows (ADR 0021).
 - The GEMV adds its split-K partial sums in a fixed order instead of with fp32 atomics, so

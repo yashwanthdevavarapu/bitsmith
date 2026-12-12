@@ -27,5 +27,6 @@ Records are immutable once accepted; a later record can supersede an earlier one
 | [0020](0020-int4-prefill-dequantize-then-cublas.md) | INT4 with many rows: unpack the weight once, then cuBLAS | Accepted |
 | [0021](0021-fused-int3-int2-kernels.md) | Fused kernels for INT3 and INT2, and one GEMV pass for all rows | Accepted |
 | [0022](0022-nf4-mxfp4-kernels.md) | Fused kernels for NF4 and MXFP4, with the tables in registers | Accepted |
+| [0023](0023-word-loads-int3-planes-batched-gemv.md) | Word loads, INT3 in two bit planes, and a tensor core GEMV for small batches | Accepted |
 
 New records start from [`template.md`](template.md).

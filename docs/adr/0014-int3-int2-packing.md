@@ -1,6 +1,6 @@
 # 0014. INT3 and INT2: asymmetric groups, 24-bit words for INT3
 
-- Status: Accepted
+- Status: Accepted (the INT3 byte layout is replaced by ADR 0023)
 - Date: 2026-11-12
 
 ## Context
