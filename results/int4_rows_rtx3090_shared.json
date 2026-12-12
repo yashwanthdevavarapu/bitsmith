@@ -1,0 +1,493 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "torch": "2.5.1+cu121",
+  "group_size": 64,
+  "records": [
+    {
+      "layer": "qwen2.5-1.5b attn (1536x1536)",
+      "rows": 16,
+      "fp16_us": 27.648000046610832,
+      "gemv_us": 27.648000046610832,
+      "fused_gemm_us": 33.743999898433685,
+      "dequant_cublas_us": 30.688000842928886,
+      "dequant_only_us": 27.648000046610832
+    },
+    {
+      "layer": "qwen2.5-1.5b attn (1536x1536)",
+      "rows": 32,
+      "fp16_us": 27.648000046610832,
+      "gemv_us": 28.672000393271446,
+      "fused_gemm_us": 33.79200026392937,
+      "dequant_cublas_us": 31.74399957060814,
+      "dequant_only_us": 27.648000046610832
+    },
+    {
+      "layer": "qwen2.5-1.5b attn (1536x1536)",
+      "rows": 64,
+      "fp16_us": 30.719999223947525,
+      "gemv_us": 29.69600073993206,
+      "fused_gemm_us": 37.88800165057182,
+      "dequant_cublas_us": 37.88800165057182,
+      "dequant_only_us": 27.648000046610832
+    },
+    {
+      "layer": "qwen2.5-1.5b attn (1536x1536)",
+      "rows": 128,
+      "fp16_us": 33.79200026392937,
+      "gemv_us": 43.007999658584595,
+      "fused_gemm_us": 46.08000069856644,
+      "dequant_cublas_us": 39.904000237584114,
+      "dequant_only_us": 27.648000046610832
+    },
+    {
+      "layer": "qwen2.5-1.5b attn (1536x1536)",
+      "rows": 256,
+      "fp16_us": 46.08000069856644,
+      "gemv_us": 72.7040022611618,
+      "fused_gemm_us": 55.296000093221664,
+      "dequant_cublas_us": 52.22399905323982,
+      "dequant_only_us": 27.648000046610832
+    },
+    {
+      "layer": "qwen2.5-1.5b attn (1536x1536)",
+      "rows": 512,
+      "fp16_us": 60.416001826524734,
+      "gemv_us": null,
+      "fused_gemm_us": 76.80000364780426,
+      "dequant_cublas_us": 67.58400052785873,
+      "dequant_only_us": 27.648000046610832
+    },
+    {
+      "layer": "qwen2.5-1.5b attn (1536x1536)",
+      "rows": 1024,
+      "fp16_us": 115.7120019197464,
+      "gemv_us": null,
+      "fused_gemm_us": 112.64000087976456,
+      "dequant_cublas_us": 123.90399724245071,
+      "dequant_only_us": 27.648000046610832
+    },
+    {
+      "layer": "qwen2.5-1.5b attn (1536x1536)",
+      "rows": 2048,
+      "fp16_us": 155.64799308776855,
+      "gemv_us": null,
+      "fused_gemm_us": 190.46400487422943,
+      "dequant_cublas_us": 162.81600296497345,
+      "dequant_only_us": 27.648000046610832
+    },
+    {
+      "layer": "qwen2.5-1.5b attn (1536x1536)",
+      "rows": 4096,
+      "fp16_us": 348.1599986553192,
+      "gemv_us": null,
+      "fused_gemm_us": 386.04798913002014,
+      "dequant_cublas_us": 355.3279936313629,
+      "dequant_only_us": 27.648000046610832
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp up (8960x1536)",
+      "rows": 16,
+      "fp16_us": 57.34400078654289,
+      "gemv_us": 41.98399931192398,
+      "fused_gemm_us": 47.10400104522705,
+      "dequant_cublas_us": 101.3759970664978,
+      "dequant_only_us": 61.43999844789505
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp up (8960x1536)",
+      "rows": 32,
+      "fp16_us": 55.296000093221664,
+      "gemv_us": 53.247999399900436,
+      "fused_gemm_us": 51.2159988284111,
+      "dequant_cublas_us": 100.35199671983719,
+      "dequant_only_us": 61.43999844789505
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp up (8960x1536)",
+      "rows": 64,
+      "fp16_us": 56.32000043988228,
+      "gemv_us": 72.7040022611618,
+      "fused_gemm_us": 64.51199948787689,
+      "dequant_cublas_us": 101.3759970664978,
+      "dequant_only_us": 61.43999844789505
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp up (8960x1536)",
+      "rows": 128,
+      "fp16_us": 74.75200295448303,
+      "gemv_us": 141.31200313568115,
+      "fused_gemm_us": 90.11200070381165,
+      "dequant_cublas_us": 119.80800330638885,
+      "dequant_only_us": 61.43999844789505
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp up (8960x1536)",
+      "rows": 256,
+      "fp16_us": 128.00000607967377,
+      "gemv_us": 267.2640085220337,
+      "fused_gemm_us": 151.5520066022873,
+      "dequant_cublas_us": 173.0560064315796,
+      "dequant_only_us": 61.43999844789505
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp up (8960x1536)",
+      "rows": 512,
+      "fp16_us": 239.6160066127777,
+      "gemv_us": null,
+      "fused_gemm_us": 269.3119943141937,
+      "dequant_cublas_us": 285.69599986076355,
+      "dequant_only_us": 61.43999844789505
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp up (8960x1536)",
+      "rows": 1024,
+      "fp16_us": 432.12801218032837,
+      "gemv_us": null,
+      "fused_gemm_us": 515.0719881057739,
+      "dequant_cublas_us": 496.63999676704407,
+      "dequant_only_us": 61.43999844789505
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp up (8960x1536)",
+      "rows": 2048,
+      "fp16_us": 880.6399703025818,
+      "gemv_us": null,
+      "fused_gemm_us": 1017.8560018539429,
+      "dequant_cublas_us": 924.6399998664856,
+      "dequant_only_us": 61.43999844789505
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp up (8960x1536)",
+      "rows": 4096,
+      "fp16_us": 1653.7599563598633,
+      "gemv_us": null,
+      "fused_gemm_us": 2179.0719032287598,
+      "dequant_cublas_us": 1686.527967453003,
+      "dequant_only_us": 61.43999844789505
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp down (1536x8960)",
+      "rows": 16,
+      "fp16_us": 61.43999844789505,
+      "gemv_us": 50.175998359918594,
+      "fused_gemm_us": 155.63199669122696,
+      "dequant_cublas_us": 103.42399775981903,
+      "dequant_only_us": 60.416001826524734
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp down (1536x8960)",
+      "rows": 32,
+      "fp16_us": 61.43999844789505,
+      "gemv_us": 54.27199974656105,
+      "fused_gemm_us": 153.60000729560852,
+      "dequant_cublas_us": 103.42399775981903,
+      "dequant_only_us": 60.416001826524734
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp down (1536x8960)",
+      "rows": 64,
+      "fp16_us": 57.312000542879105,
+      "gemv_us": 70.65600156784058,
+      "fused_gemm_us": 162.28799521923065,
+      "dequant_cublas_us": 101.3759970664978,
+      "dequant_only_us": 60.416001826524734
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp down (1536x8960)",
+      "rows": 128,
+      "fp16_us": 97.28000313043594,
+      "gemv_us": 138.2399946451187,
+      "fused_gemm_us": 189.43999707698822,
+      "dequant_cublas_us": 138.2399946451187,
+      "dequant_only_us": 60.416001826524734
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp down (1536x8960)",
+      "rows": 256,
+      "fp16_us": 174.0799993276596,
+      "gemv_us": 259.0399980545044,
+      "fused_gemm_us": 241.66400730609894,
+      "dequant_cublas_us": 215.03999829292297,
+      "dequant_only_us": 60.416001826524734
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp down (1536x8960)",
+      "rows": 512,
+      "fp16_us": 245.7599937915802,
+      "gemv_us": null,
+      "fused_gemm_us": 380.3839981555939,
+      "dequant_cublas_us": 289.792001247406,
+      "dequant_only_us": 60.416001826524734
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp down (1536x8960)",
+      "rows": 1024,
+      "fp16_us": 503.80802154541016,
+      "gemv_us": null,
+      "fused_gemm_us": 623.6159801483154,
+      "dequant_cublas_us": 547.8399991989136,
+      "dequant_only_us": 60.416001826524734
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp down (1536x8960)",
+      "rows": 2048,
+      "fp16_us": 826.367974281311,
+      "gemv_us": null,
+      "fused_gemm_us": 1083.3920240402222,
+      "dequant_cublas_us": 873.4719753265381,
+      "dequant_only_us": 60.416001826524734
+    },
+    {
+      "layer": "qwen2.5-1.5b mlp down (1536x8960)",
+      "rows": 4096,
+      "fp16_us": 1897.4720239639282,
+      "gemv_us": null,
+      "fused_gemm_us": 2115.583896636963,
+      "dequant_cublas_us": 1941.5040016174316,
+      "dequant_only_us": 60.416001826524734
+    },
+    {
+      "layer": "7b attn (4096x4096)",
+      "rows": 16,
+      "fp16_us": 62.463998794555664,
+      "gemv_us": 46.08000069856644,
+      "fused_gemm_us": 70.65600156784058,
+      "dequant_cublas_us": 115.7120019197464,
+      "dequant_only_us": 69.63200122117996
+    },
+    {
+      "layer": "7b attn (4096x4096)",
+      "rows": 32,
+      "fp16_us": 63.48799914121628,
+      "gemv_us": 56.32000043988228,
+      "fused_gemm_us": 80.89599758386612,
+      "dequant_cublas_us": 117.76000261306763,
+      "dequant_only_us": 69.63200122117996
+    },
+    {
+      "layer": "7b attn (4096x4096)",
+      "rows": 64,
+      "fp16_us": 66.56000018119812,
+      "gemv_us": 77.82399654388428,
+      "fused_gemm_us": 100.3040000796318,
+      "dequant_cublas_us": 120.84800004959106,
+      "dequant_only_us": 69.63200122117996
+    },
+    {
+      "layer": "7b attn (4096x4096)",
+      "rows": 128,
+      "fp16_us": 91.13600105047226,
+      "gemv_us": 139.26400244235992,
+      "fused_gemm_us": 133.12000036239624,
+      "dequant_cublas_us": 142.33599603176117,
+      "dequant_only_us": 69.63200122117996
+    },
+    {
+      "layer": "7b attn (4096x4096)",
+      "rows": 256,
+      "fp16_us": 168.99200528860092,
+      "gemv_us": 274.4320034980774,
+      "fused_gemm_us": 188.4160041809082,
+      "dequant_cublas_us": 224.2559939622879,
+      "dequant_only_us": 69.63200122117996
+    },
+    {
+      "layer": "7b attn (4096x4096)",
+      "rows": 512,
+      "fp16_us": 303.1040132045746,
+      "gemv_us": null,
+      "fused_gemm_us": 353.2800078392029,
+      "dequant_cublas_us": 358.39998722076416,
+      "dequant_only_us": 69.63200122117996
+    },
+    {
+      "layer": "7b attn (4096x4096)",
+      "rows": 1024,
+      "fp16_us": 598.0160236358643,
+      "gemv_us": null,
+      "fused_gemm_us": 664.57599401474,
+      "dequant_cublas_us": 651.2640118598938,
+      "dequant_only_us": 69.63200122117996
+    },
+    {
+      "layer": "7b attn (4096x4096)",
+      "rows": 2048,
+      "fp16_us": 1129.472017288208,
+      "gemv_us": null,
+      "fused_gemm_us": 1215.4879570007324,
+      "dequant_cublas_us": 1180.1440119743347,
+      "dequant_only_us": 69.63200122117996
+    },
+    {
+      "layer": "7b attn (4096x4096)",
+      "rows": 4096,
+      "fp16_us": 2037.7600193023682,
+      "gemv_us": null,
+      "fused_gemm_us": 2564.095973968506,
+      "dequant_cublas_us": 2079.7441005706787,
+      "dequant_only_us": 69.63200122117996
+    },
+    {
+      "layer": "7b mlp up (11008x4096)",
+      "rows": 16,
+      "fp16_us": 141.31200313568115,
+      "gemv_us": 80.89599758386612,
+      "fused_gemm_us": 105.47199845314026,
+      "dequant_cublas_us": 291.83998703956604,
+      "dequant_only_us": 164.8319959640503
+    },
+    {
+      "layer": "7b mlp up (11008x4096)",
+      "rows": 32,
+      "fp16_us": 195.5839991569519,
+      "gemv_us": 111.58400028944016,
+      "fused_gemm_us": 122.8799968957901,
+      "dequant_cublas_us": 342.0160114765167,
+      "dequant_only_us": 164.8319959640503
+    },
+    {
+      "layer": "7b mlp up (11008x4096)",
+      "rows": 64,
+      "fp16_us": 166.9120043516159,
+      "gemv_us": 163.83999586105347,
+      "fused_gemm_us": 176.12800002098083,
+      "dequant_cublas_us": 315.39198756217957,
+      "dequant_only_us": 164.8319959640503
+    },
+    {
+      "layer": "7b mlp up (11008x4096)",
+      "rows": 128,
+      "fp16_us": 228.84799540042877,
+      "gemv_us": 333.8240087032318,
+      "fused_gemm_us": 272.38398790359497,
+      "dequant_cublas_us": 384.0000033378601,
+      "dequant_only_us": 164.8319959640503
+    },
+    {
+      "layer": "7b mlp up (11008x4096)",
+      "rows": 256,
+      "fp16_us": 389.1200125217438,
+      "gemv_us": 636.9280219078064,
+      "fused_gemm_us": 486.4000082015991,
+      "dequant_cublas_us": 533.5040092468262,
+      "dequant_only_us": 164.8319959640503
+    },
+    {
+      "layer": "7b mlp up (11008x4096)",
+      "rows": 512,
+      "fp16_us": 886.784017086029,
+      "gemv_us": null,
+      "fused_gemm_us": 848.8960266113281,
+      "dequant_cublas_us": 1031.167984008789,
+      "dequant_only_us": 164.8319959640503
+    },
+    {
+      "layer": "7b mlp up (11008x4096)",
+      "rows": 1024,
+      "fp16_us": 1505.2800178527832,
+      "gemv_us": null,
+      "fused_gemm_us": 1580.0319910049438,
+      "dequant_cublas_us": 1649.664044380188,
+      "dequant_only_us": 164.8319959640503
+    },
+    {
+      "layer": "7b mlp up (11008x4096)",
+      "rows": 2048,
+      "fp16_us": 2751.471996307373,
+      "gemv_us": null,
+      "fused_gemm_us": 3183.6159229278564,
+      "dequant_cublas_us": 2897.9198932647705,
+      "dequant_only_us": 164.8319959640503
+    },
+    {
+      "layer": "7b mlp up (11008x4096)",
+      "rows": 4096,
+      "fp16_us": 5363.711833953857,
+      "gemv_us": null,
+      "fused_gemm_us": 6991.8718338012695,
+      "dequant_cublas_us": 5549.056053161621,
+      "dequant_only_us": 164.8319959640503
+    },
+    {
+      "layer": "7b mlp down (4096x11008)",
+      "rows": 16,
+      "fp16_us": 128.00000607967377,
+      "gemv_us": 91.13600105047226,
+      "fused_gemm_us": 217.0879989862442,
+      "dequant_cublas_us": 278.52800488471985,
+      "dequant_only_us": 165.8879965543747
+    },
+    {
+      "layer": "7b mlp down (4096x11008)",
+      "rows": 32,
+      "fp16_us": 129.02399897575378,
+      "gemv_us": 118.78400295972824,
+      "fused_gemm_us": 223.23200106620789,
+      "dequant_cublas_us": 278.52800488471985,
+      "dequant_only_us": 165.8879965543747
+    },
+    {
+      "layer": "7b mlp down (4096x11008)",
+      "rows": 64,
+      "fp16_us": 137.2160017490387,
+      "gemv_us": 159.743994474411,
+      "fused_gemm_us": 266.2400007247925,
+      "dequant_cublas_us": 288.7679934501648,
+      "dequant_only_us": 165.8879965543747
+    },
+    {
+      "layer": "7b mlp down (4096x11008)",
+      "rows": 128,
+      "fp16_us": 226.30399465560913,
+      "gemv_us": 321.50399684906006,
+      "fused_gemm_us": 361.4720106124878,
+      "dequant_cublas_us": 372.73600697517395,
+      "dequant_only_us": 165.8879965543747
+    },
+    {
+      "layer": "7b mlp down (4096x11008)",
+      "rows": 256,
+      "fp16_us": 450.5600035190582,
+      "gemv_us": 653.3120274543762,
+      "fused_gemm_us": 507.9039931297302,
+      "dequant_cublas_us": 594.9440002441406,
+      "dequant_only_us": 165.8879965543747
+    },
+    {
+      "layer": "7b mlp down (4096x11008)",
+      "rows": 512,
+      "fp16_us": 794.6239709854126,
+      "gemv_us": null,
+      "fused_gemm_us": 952.3199796676636,
+      "dequant_cublas_us": 944.1279768943787,
+      "dequant_only_us": 165.8879965543747
+    },
+    {
+      "layer": "7b mlp down (4096x11008)",
+      "rows": 1024,
+      "fp16_us": 1572.864055633545,
+      "gemv_us": null,
+      "fused_gemm_us": 1802.240014076233,
+      "dequant_cublas_us": 1735.1359724998474,
+      "dequant_only_us": 165.8879965543747
+    },
+    {
+      "layer": "7b mlp down (4096x11008)",
+      "rows": 2048,
+      "fp16_us": 2992.1278953552246,
+      "gemv_us": null,
+      "fused_gemm_us": 3416.0640239715576,
+      "dequant_cublas_us": 3160.0639820098877,
+      "dequant_only_us": 165.8879965543747
+    },
+    {
+      "layer": "7b mlp down (4096x11008)",
+      "rows": 4096,
+      "fp16_us": 5450.752019882202,
+      "gemv_us": null,
+      "fused_gemm_us": 7269.375801086426,
+      "dequant_cublas_us": 5665.791988372803,
+      "dequant_only_us": 165.8879965543747
+    }
+  ]
+}

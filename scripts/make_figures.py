@@ -446,6 +446,51 @@ def lowbit_chart(result_file: Path, out_name: str, schemes: tuple[str, str, str]
     _save(fig, out_name)
 
 
+def kernel_gain_chart(out_name: str) -> None:
+    """Fused layers before and after word loads and the tensor core GEMV (ADR 0023), against fp16."""
+    path = RESULTS / "fused_kernels_rtx3090_shared.json"
+    if not path.exists():
+        return
+    data = json.loads(path.read_text(encoding="utf-8"))
+    before = [
+        json.loads((RESULTS / f"{name}_kernels_rtx3090_shared.json").read_text(encoding="utf-8"))["records"]
+        for name in ("table", "lowbit")
+    ]
+    layer = "7b mlp up (11008x4096)"
+    schemes = ["int4", "nf4", "mxfp4", "int3", "int2"]
+
+    def speed(records: list[dict], rows: int, scheme: str) -> float:
+        r = next(r for r in records if r["layer"] == layer and r["rows"] == rows)
+        return float(r["fp16_us"] / r[f"{scheme}_us"])
+
+    panels = [1, 4, 16]
+    fig, axes = plt.subplots(1, len(panels), figsize=(12, 4.2), sharey=True)
+    for ax, rows in zip(axes, panels, strict=True):
+        old = [speed(before[0] if s in ("int4", "nf4", "mxfp4") else before[1], rows, s) for s in schemes]
+        now = [speed(data["records"], rows, s) for s in schemes]
+        xs = range(len(schemes))
+        ax.bar([x - 0.2 for x in xs], old, width=0.38, color=BLUE, label="before")
+        bars = ax.bar([x + 0.2 for x in xs], now, width=0.38, color=ORANGE, label="now")
+        for b, v in zip(bars, now, strict=True):
+            ax.text(b.get_x() + b.get_width() / 2, v, f"{v:.2f}x", ha="center", va="bottom", color=INK, fontsize=8.5)
+        ax.axhline(1.0, color=INK, linewidth=1)
+        ax.set_xticks(list(xs))
+        ax.set_xticklabels([s.upper() for s in schemes], fontsize=9)
+        ax.set_title(f"{rows} activation row{'s' if rows > 1 else ''}", loc="left", fontsize=11.5)
+        ax.set_axisbelow(True)
+        ax.grid(axis="x", visible=False)
+    axes[0].set_ylabel("speed vs fp16 cuBLAS")
+    axes[-1].legend(loc="upper right", fontsize=9)
+    fig.suptitle(
+        "Word loads and a tensor core GEMV: 7B MLP layer (11008 x 4096) on a shared RTX 3090",
+        x=0.01,
+        ha="left",
+        fontweight="bold",
+    )
+    fig.tight_layout()
+    _save(fig, out_name)
+
+
 def kernel_chart(result_file: Path, out_name: str) -> None:
     data = json.loads(result_file.read_text(encoding="utf-8"))
     recs = [r for r in data["records"] if r["rows"] == 1]
@@ -488,6 +533,7 @@ def main() -> None:
     int4_prefill_chart(RESULTS / "int4_prefill_rtx3090_shared.json", "int4_prefill_rtx3090.png")
     lowbit_chart(RESULTS / "lowbit_kernels_rtx3090_shared.json", "lowbit_kernels_rtx3090.png", ("int4", "int3", "int2"))
     lowbit_chart(RESULTS / "table_kernels_rtx3090_shared.json", "table_kernels_rtx3090.png", ("int4", "nf4", "mxfp4"))
+    kernel_gain_chart("kernel_gain_rtx3090.png")
     clean = RESULTS / "prefill_rtx3090.json"  # an idle GPU run replaces the shared one
     prefill_chart(clean if clean.exists() else RESULTS / "prefill_rtx3090_shared.json", "prefill_rtx3090.png")
     if (RESULTS / "kernels_rtx3090.json").exists():
