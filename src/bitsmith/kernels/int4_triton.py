@@ -11,15 +11,17 @@ Storage layout (same as ``Int4Codec``)::
     scale    fp16    (N, K / G)
     zero     uint8   (N, K / G)   absent for symmetric weights
 
-Inside a tile the two nibbles are split and re-interleaved with ``tl.join`` so the
-activations can be read contiguously. INT3, INT2 (ADR 0021), NF4 and MXFP4 (ADR 0022) share
-the kernels and only change how a tile is unpacked and decoded.
+The packed weights are read as 32-bit words (ADR 0023). Inside a tile the codes of a word are
+split and re-interleaved with ``tl.join`` so the activations can be read contiguously. INT3,
+INT2 (ADR 0021), NF4 and MXFP4 (ADR 0022) share the kernels and only change how a tile is
+unpacked and decoded.
 
 Three paths, chosen by the number of activation rows ``M``:
 
-* ``_gemv``  for a few rows (token by token decoding, up to ``GEMV_MAX_ROWS``). Each program
+* ``_gemv``  for a few rows (decoding, batched or not, up to ``GEMV_MAX_ROWS``). Each program
   owns a block of output features and a slice of K (split-K), dequantizes that weight tile
-  once for all rows, and reduces in registers. Large K tiles keep many bytes in flight per
+  once for all rows, and multiplies it by them: in registers for one row, with ``tl.dot`` on
+  tensor cores for more. Large K tiles keep many bytes in flight per
   program, which is what a bandwidth bound kernel needs. Each K slice stores its partial
   sums in its own slot of an fp32 buffer (the first slice also zeroes the unused slots),
   and ``_sum_slots`` adds the slots in a fixed order and casts to the activation dtype.
@@ -35,6 +37,8 @@ Three paths, chosen by the number of activation rows ``M``:
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 import torch
 from torch import Tensor
@@ -52,38 +56,62 @@ def triton_available() -> bool:
     return TRITON_AVAILABLE and torch.cuda.is_available()
 
 
+def _gemv_configs(configs: list[Any], nargs: dict[str, Any], **constants: Any) -> list[Any]:  # pragma: no cover
+    """Tile shapes to time: ``tl.dot`` (more than one row) needs 16 features and short K tiles."""
+    if constants["BLOCK_M"] == 1:
+        return configs
+    return [c for c in configs if c.kwargs["BLOCK_N"] >= 16 and c.kwargs["BLOCK_K"] <= 512]
+
+
 if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
 
     @triton.jit
+    def _join4(a, b, c, d):
+        """Interleave four tiles along the columns: a0 b0 c0 d0 a1 b1 c1 d1 ..."""
+        return tl.join(tl.join(a, c), tl.join(b, d))
+
+    @triton.jit
+    def _code3(lo, hi, i: tl.constexpr):
+        """Code ``i`` of a 16-code unit: two bits from the low plane, one from the high plane."""
+        return ((lo >> (2 * i)) & 3) | (((hi >> i) & 1) << 2)
+
+    @triton.jit
     def _unpack_tile(
-        w_ptr, offs_n, mask_n, k0, K, stride_wn, BITS: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr
+        w_ptr, h_ptr, offs_n, mask_n, k0, K, stride_wn, BITS: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr
     ):
         """Unsigned codes of a (BLOCK_N, BLOCK_K) tile, in column order, as int32.
 
-        The packed bytes are read once per tile; each byte (INT4, INT2) or 3-byte word (INT3)
-        yields several codes, which ``tl.join`` interleaves back to column order. Joining
-        codes that are half a word apart, then a quarter, and so on, gives the natural order
-        after the reshape.
+        Weights are read as 32-bit words: 8 codes for INT4, 16 for INT2. INT3 reads 16 codes as
+        a word of its low plane and a half word (``h_ptr``) of its high plane, so both tiles have
+        the same shape. Byte loads were 1.3x to 2x slower (ADR 0023). ``tl.join`` puts the last
+        join's pair closest together, so joining codes that are half a word apart, then a
+        quarter, and so on, gives the natural order after the reshape.
         """
-        row = w_ptr + offs_n[:, None] * stride_wn
+        PER: tl.constexpr = 8 if BITS == 4 else 16  # codes per loaded word
+        cols = k0 // PER + tl.arange(0, BLOCK_K // PER)
+        mask = mask_n[:, None] & (cols < K // PER)[None, :]
+        v = tl.load(w_ptr + offs_n[:, None] * stride_wn + cols[None, :], mask=mask, other=0)
         if BITS == 4:
-            cols = k0 // 2 + tl.arange(0, BLOCK_K // 2)
-            b = tl.load(row + cols[None, :], mask=mask_n[:, None] & (cols < K // 2)[None, :], other=0).to(tl.int32)
-            q = tl.join(b & 0xF, (b >> 4) & 0xF)
+            q = tl.join(
+                _join4(v & 15, (v >> 8) & 15, (v >> 16) & 15, (v >> 24) & 15),
+                _join4((v >> 4) & 15, (v >> 12) & 15, (v >> 20) & 15, (v >> 28) & 15),
+            )
         elif BITS == 2:
-            cols = k0 // 4 + tl.arange(0, BLOCK_K // 4)
-            b = tl.load(row + cols[None, :], mask=mask_n[:, None] & (cols < K // 4)[None, :], other=0).to(tl.int32)
-            q = tl.join(tl.join(b & 3, (b >> 4) & 3), tl.join((b >> 2) & 3, (b >> 6) & 3))
-        else:  # BITS == 3: eight codes in a little-endian 24-bit word of three bytes
-            words = k0 // 8 + tl.arange(0, BLOCK_K // 8)
-            mask = mask_n[:, None] & (words < K // 8)[None, :]
-            b0 = tl.load(row + 3 * words[None, :], mask=mask, other=0).to(tl.int32)
-            b1 = tl.load(row + 3 * words[None, :] + 1, mask=mask, other=0).to(tl.int32)
-            b2 = tl.load(row + 3 * words[None, :] + 2, mask=mask, other=0).to(tl.int32)
-            w = b0 | (b1 << 8) | (b2 << 16)
-            even = tl.join(tl.join(w & 7, (w >> 12) & 7), tl.join((w >> 6) & 7, (w >> 18) & 7))
-            odd = tl.join(tl.join((w >> 3) & 7, (w >> 15) & 7), tl.join((w >> 9) & 7, (w >> 21) & 7))
-            q = tl.join(even, odd)
+            q = _join4(
+                _join4(v & 3, (v >> 8) & 3, (v >> 16) & 3, (v >> 24) & 3),
+                _join4((v >> 2) & 3, (v >> 10) & 3, (v >> 18) & 3, (v >> 26) & 3),
+                _join4((v >> 4) & 3, (v >> 12) & 3, (v >> 20) & 3, (v >> 28) & 3),
+                _join4((v >> 6) & 3, (v >> 14) & 3, (v >> 22) & 3, (v >> 30) & 3),
+            )
+        else:  # the high plane starts K / 4 bytes into the row: K / 8 half words
+            h_ptrs = h_ptr + offs_n[:, None] * (2 * stride_wn) + K // 8 + cols[None, :]
+            h = tl.load(h_ptrs, mask=mask, other=0).to(tl.int32)
+            q = _join4(
+                _join4(_code3(v, h, 0), _code3(v, h, 4), _code3(v, h, 8), _code3(v, h, 12)),
+                _join4(_code3(v, h, 1), _code3(v, h, 5), _code3(v, h, 9), _code3(v, h, 13)),
+                _join4(_code3(v, h, 2), _code3(v, h, 6), _code3(v, h, 10), _code3(v, h, 14)),
+                _join4(_code3(v, h, 3), _code3(v, h, 7), _code3(v, h, 11), _code3(v, h, 15)),
+            )
         return tl.reshape(q, (BLOCK_N, BLOCK_K))
 
     @triton.jit
@@ -109,6 +137,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
     @triton.jit
     def _dequant_tile(
         w_ptr,
+        h_ptr,
         s_ptr,
         z_ptr,
         offs_n,
@@ -128,7 +157,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
         GRID: 0 = (code - zero) * scale, 1 = signed code * scale, 2 = NF4 level * scale,
         3 = FP4 level * 2^e with a one-byte exponent per group (MXFP4).
         """
-        c = _unpack_tile(w_ptr, offs_n, mask_n, k0, K, stride_wn, BITS, BLOCK_N, BLOCK_K)
+        c = _unpack_tile(w_ptr, h_ptr, offs_n, mask_n, k0, K, stride_wn, BITS, BLOCK_N, BLOCK_K)
         if GRID == 2:
             q = _nf4_levels(c)
         elif GRID == 3:
@@ -157,25 +186,30 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
                 (4, 1024, 1, 4),
                 (4, 1024, 4, 4),
                 (8, 512, 4, 4),
-                (8, 1024, 2, 4),
                 (8, 1024, 4, 8),
+                (16, 128, 4, 4),
                 (16, 256, 4, 4),
                 (16, 512, 2, 4),
                 (16, 512, 4, 8),
                 (16, 1024, 2, 8),
+                (32, 128, 4, 4),
                 (32, 256, 2, 4),
-                (32, 512, 1, 8),
-                (32, 512, 4, 8),
-                (64, 256, 1, 8),
-                (64, 256, 4, 8),
+                (32, 256, 4, 8),
+                (32, 512, 2, 8),
+                (64, 128, 1, 4),
+                (64, 128, 4, 4),
+                (64, 128, 4, 8),
+                (128, 128, 4, 8),
             )
         ],
+        prune_configs_by={"early_config_prune": _gemv_configs},
         key=["M", "N", "K", "GROUP", "BITS", "GRID"],
     )
     @triton.jit
     def _gemv(
         x_ptr,
         w_ptr,
+        h_ptr,
         s_ptr,
         z_ptr,
         y_ptr,
@@ -198,7 +232,8 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
         SLOTS: tl.constexpr,
     ):
         # One program per (feature block, K slice) serves every row: the weight tile is read
-        # and dequantized once, then multiplied by up to BLOCK_M activation rows.
+        # and dequantized once, then multiplied by up to BLOCK_M activation rows, on tensor cores
+        # when there is more than one.
         pid_n = tl.program_id(0)
         pid_k = tl.program_id(1)
         offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
@@ -210,6 +245,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
         for k0 in range(pid_k * BLOCK_K, K, SPLIT_K * BLOCK_K):
             w = _dequant_tile(
                 w_ptr,
+                h_ptr,
                 s_ptr,
                 z_ptr,
                 offs_n,
@@ -229,11 +265,11 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
                 x_ptr + offs_m[:, None] * stride_xm + kk[None, :],
                 mask=mask_m[:, None] & (kk < K_REAL)[None, :],
                 other=0.0,
-            ).to(tl.float32)
+            )
             if BLOCK_M == 1:
-                acc += tl.sum(w * xv, axis=1)[None, :]
+                acc += tl.sum(w * xv.to(tl.float32), axis=1)[None, :]
             else:
-                acc += tl.sum(w[None, :, :] * xv[:, None, :], axis=2)
+                acc += tl.dot(xv, tl.trans(w.to(xv.dtype)))
         # slot pid_k holds this slice's partial sums; slots SPLIT_K..SLOTS-1 are zeroed by the
         # first slice, so the buffer needs no memset and _sum_slots can add all of them
         y_ptrs = y_ptr + pid_k * stride_yk + offs_m[:, None] * stride_ym + offs_n[None, :]
@@ -272,6 +308,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
     def _gemm(
         x_ptr,
         w_ptr,
+        h_ptr,
         s_ptr,
         z_ptr,
         y_ptr,
@@ -301,6 +338,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
         for k0 in range(0, K, BLOCK_K):
             w = _dequant_tile(
                 w_ptr,
+                h_ptr,
                 s_ptr,
                 z_ptr,
                 offs_n,
@@ -344,6 +382,7 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
     @triton.jit
     def _dequant(
         w_ptr,
+        h_ptr,
         s_ptr,
         z_ptr,
         out_ptr,
@@ -363,24 +402,25 @@ if TRITON_AVAILABLE:  # pragma: no cover - exercised on GPU machines only
         k0 = tl.program_id(1) * BLOCK_K
         mask_n = offs_n < N
         w = _dequant_tile(
-            w_ptr, s_ptr, z_ptr, offs_n, mask_n, k0, K, stride_wn, stride_sn, GROUP, BLOCK_N, BLOCK_K, GRID, BITS
+            w_ptr, h_ptr, s_ptr, z_ptr, offs_n, mask_n, k0, K, stride_wn, stride_sn, GROUP, BLOCK_N, BLOCK_K, GRID, BITS
         )
         kk = k0 + tl.arange(0, BLOCK_K)
         mask = mask_n[:, None] & (kk < K_REAL)[None, :]
         tl.store(out_ptr + offs_n[:, None] * stride_on + kk[None, :], w.to(out_ptr.dtype.element_ty), mask=mask)
 
 
-GEMV_MAX_ROWS = 4
+GEMV_MAX_ROWS = 64  # what path="auto" uses
+GEMV_ROW_LIMIT = 256  # path="gemv": the next tile, 512 rows, does not fit in shared memory
 SPLIT_K_MAX = 4  # the largest SPLIT_K among the GEMV configs
-# From scripts/bench_int4_prefill.py on an RTX 3090: dequantize + cuBLAS beats the fused GEMM
-# on every measured shape from 64 rows on, and at any row count when the layer is not wider
-# than it is long (K >= N), where the fused GEMM's short K tiles leave it 1.2x to 2.9x slower.
-DEQUANT_MIN_ROWS = 64
+# Switch points from scripts/bench_int4_prefill.py on an RTX 3090 (ADR 0023). Up to 64 rows the
+# GEMV wins on almost every shape. Above that the GEMM reuses each weight tile for more rows and
+# wins on layers that are not wider than they are long (K <= N) until about 1024 rows.
+DEQUANT_MIN_ROWS = 1024
 
 
 def use_dequant(rows: int, in_features: int, out_features: int) -> bool:
     """Whether ``int4_linear(path="auto")`` unpacks the weight and calls cuBLAS."""
-    return rows > GEMV_MAX_ROWS and (rows >= DEQUANT_MIN_ROWS or in_features >= out_features)
+    return rows > GEMV_MAX_ROWS and (rows >= DEQUANT_MIN_ROWS or in_features > out_features)
 
 
 def _grid_code(grid: str, bits: int, has_zero: bool) -> int:
@@ -414,17 +454,19 @@ def int4_dequantize(
         raise RuntimeError("int4_dequantize needs Triton and a CUDA device")
     grid_code = _grid_code(grid, bits, zero is not None)
     n, k = qweight.shape[0], qweight.shape[1] * 8 // bits
+    words, halves = qweight.view(torch.int32), qweight.view(torch.int16)
     out = torch.empty(n, in_features, device=qweight.device, dtype=dtype)
     launch = lambda meta: (triton.cdiv(n, meta["BLOCK_N"]), triton.cdiv(k, meta["BLOCK_K"]))  # noqa: E731
     _dequant[launch](
-        qweight,
+        words,
+        halves,
         scale,
         zero if zero is not None else scale,
         out,
         n,
         k,
         in_features,
-        qweight.stride(0),
+        words.stride(0),
         scale.stride(0),
         out.stride(0),
         bits,
@@ -454,8 +496,8 @@ def int4_linear(
 
     ``path="auto"``: up to ``GEMV_MAX_ROWS`` rows use the fused GEMV; above that, the
     shapes picked by :func:`use_dequant` unpack the weight once and call cuBLAS, and the
-    rest use the fused tensor core GEMM. ``"fused"`` and ``"dequant"`` force one of the two
-    (for benchmarks and tests).
+    rest use the fused tensor core GEMM. ``"gemv"``, ``"fused"`` (the GEMM) and ``"dequant"``
+    force one of them (for benchmarks and tests).
     """
     if not triton_available():
         raise RuntimeError("int4_linear needs Triton and a CUDA device")
@@ -468,19 +510,23 @@ def int4_linear(
     x2 = x.reshape(-1, in_features).contiguous()
     m, n = x2.shape[0], qweight.shape[0]
     k = qweight.shape[1] * 8 // bits  # padded width, a multiple of group_size
+    words, halves = qweight.view(torch.int32), qweight.view(torch.int16)
     z = zero if zero is not None else scale  # dummy pointer, never read without zero points
-    if path not in ("auto", "fused", "dequant"):
-        raise ValueError(f"path must be auto, fused or dequant, not {path!r}")
+    if path not in ("auto", "gemv", "fused", "dequant"):
+        raise ValueError(f"path must be auto, gemv, fused or dequant, not {path!r}")
+    if path == "gemv" and m > GEMV_ROW_LIMIT:
+        raise ValueError(f"path='gemv' takes at most {GEMV_ROW_LIMIT} rows, got {m}")
     if path == "dequant" or (path == "auto" and use_dequant(m, in_features, n)):
         w = int4_dequantize(qweight, scale, zero, in_features, group_size, x.dtype, bits=bits, grid=grid)
         return torch.nn.functional.linear(x, w, bias.to(x.dtype) if bias is not None else None)
-    if m <= GEMV_MAX_ROWS and path == "auto":
+    if path == "gemv" or (path == "auto" and m <= GEMV_MAX_ROWS):
         # one slot per K slice, written (or zeroed) by the kernel itself
         partial = torch.empty(SPLIT_K_MAX, m, n, device=x.device, dtype=torch.float32)
         launch = lambda meta: (triton.cdiv(n, meta["BLOCK_N"]), meta["SPLIT_K"])  # noqa: E731
         _gemv[launch](
             x2,
-            qweight,
+            words,
+            halves,
             scale,
             z,
             partial,
@@ -489,14 +535,14 @@ def int4_linear(
             k,
             in_features,
             x2.stride(0),
-            qweight.stride(0),
+            words.stride(0),
             scale.stride(0),
             partial.stride(0),
             partial.stride(1),
             bits,
             grid_code,
             GROUP=group_size,
-            BLOCK_M=triton.next_power_of_2(m),
+            BLOCK_M=1 if m == 1 else max(16, triton.next_power_of_2(m)),  # tl.dot needs 16 rows
             SLOTS=SPLIT_K_MAX,
         )
         y = torch.empty(m, n, device=x.device, dtype=x.dtype)
@@ -506,7 +552,8 @@ def int4_linear(
         launch = lambda meta: (triton.cdiv(m, meta["BLOCK_M"]), triton.cdiv(n, meta["BLOCK_N"]))  # noqa: E731
         _gemm[launch](
             x2,
-            qweight,
+            words,
+            halves,
             scale,
             z,
             y,
@@ -515,7 +562,7 @@ def int4_linear(
             k,
             in_features,
             x2.stride(0),
-            qweight.stride(0),
+            words.stride(0),
             scale.stride(0),
             y.stride(0),
             bits,

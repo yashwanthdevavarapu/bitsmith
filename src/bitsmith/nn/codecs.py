@@ -97,7 +97,7 @@ class IntCodec:
 
     INT4 may be symmetric or asymmetric and packs two codes per byte. INT3 and INT2 are
     asymmetric only (a symmetric 2-bit grid would waste a level) and pack eight codes in
-    three bytes or four per byte; see :mod:`bitsmith.packing.lowbit`.
+    three bytes (as two bit planes) or four per byte; see :mod:`bitsmith.packing.lowbit`.
     """
 
     group_size: int = 128
