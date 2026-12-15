@@ -1,0 +1,140 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "torch": "2.5.1+cu121",
+  "prompt": 64,
+  "new_tokens": 128,
+  "records": [
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "bf16",
+      "backend": "cuBLAS",
+      "batch": 1,
+      "generate_tok_s": 42.57090098921951,
+      "graph_tok_s": 47.22859136668191,
+      "graph_speedup": 1.1094101902762616,
+      "prefix_equal_to_generate": 128,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "bf16",
+      "backend": "cuBLAS",
+      "batch": 8,
+      "generate_tok_s": 325.1899404856811,
+      "graph_tok_s": 316.3870064281379,
+      "graph_speedup": 0.9729298697112347,
+      "prefix_equal_to_generate": 6,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "int4-g64",
+      "backend": "fused Triton",
+      "batch": 1,
+      "generate_tok_s": 22.552481011896255,
+      "graph_tok_s": 83.45489842954501,
+      "graph_speedup": 3.700475277443897,
+      "prefix_equal_to_generate": 0,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "int4-g64",
+      "backend": "fused Triton",
+      "batch": 8,
+      "generate_tok_s": 175.04488343559828,
+      "graph_tok_s": 440.81454824781895,
+      "graph_speedup": 2.518294391678129,
+      "prefix_equal_to_generate": 0,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "nf4-g64",
+      "backend": "fused Triton",
+      "batch": 1,
+      "generate_tok_s": 22.57350635783858,
+      "graph_tok_s": 53.54784558106371,
+      "graph_speedup": 2.3721545395834966,
+      "prefix_equal_to_generate": 26,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "nf4-g64",
+      "backend": "fused Triton",
+      "batch": 8,
+      "generate_tok_s": 173.66234533731514,
+      "graph_tok_s": 302.1651734979842,
+      "graph_speedup": 1.7399579218573262,
+      "prefix_equal_to_generate": 0,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "mxfp4-g64",
+      "backend": "fused Triton",
+      "batch": 1,
+      "generate_tok_s": 22.667529221759636,
+      "graph_tok_s": 77.294767954984,
+      "graph_speedup": 3.4099335308581,
+      "prefix_equal_to_generate": 32,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "mxfp4-g64",
+      "backend": "fused Triton",
+      "batch": 8,
+      "generate_tok_s": 176.58000969644942,
+      "graph_tok_s": 395.28635003112686,
+      "graph_speedup": 2.238567948380145,
+      "prefix_equal_to_generate": 25,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "int3-g64",
+      "backend": "fused Triton",
+      "batch": 1,
+      "generate_tok_s": 22.812479672620178,
+      "graph_tok_s": 68.70984936956827,
+      "graph_speedup": 3.0119412863317394,
+      "prefix_equal_to_generate": 56,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "int3-g64",
+      "backend": "fused Triton",
+      "batch": 8,
+      "generate_tok_s": 177.96529159326707,
+      "graph_tok_s": 375.8208602677527,
+      "graph_speedup": 2.1117649228293183,
+      "prefix_equal_to_generate": 0,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "int2-g64",
+      "backend": "fused Triton",
+      "batch": 1,
+      "generate_tok_s": 22.85949174730163,
+      "graph_tok_s": 91.60930448543657,
+      "graph_speedup": 4.0074952452191015,
+      "prefix_equal_to_generate": 1,
+      "graph_equals_eager": true
+    },
+    {
+      "model": "Qwen/Qwen2.5-7B",
+      "weights": "int2-g64",
+      "backend": "fused Triton",
+      "batch": 8,
+      "generate_tok_s": 177.90111912761876,
+      "graph_tok_s": 480.68255908461407,
+      "graph_speedup": 2.701964784942093,
+      "prefix_equal_to_generate": 0,
+      "graph_equals_eager": true
+    }
+  ]
+}
