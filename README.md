@@ -26,9 +26,9 @@ real models, and reports what each technique actually costs:
 - **Kernels and runtime**: fused INT4, INT3, INT2, NF4 and MXFP4 dequantize + matmul in Triton (INT4 up
   to 2.4x and INT2 up to 2.6x the speed of fp16 cuBLAS at batch 1), real INT8 W8A8 on tensor
   cores (prefill 1.1x to 1.4x faster than bf16 on Qwen2.5-1.5B), and CUDA graph decoding
-  (1.9x to 9x faster than `generate`)
+  (Qwen2.5-7B in INT4 decodes 1.77x faster than bf16)
 - **Evaluation**: full WikiText-2 perplexity on models from 135M to 7B parameters, kernel timing against the
-  bandwidth roofline, and a Pareto sweep
+  bandwidth roofline, whole-model decode speed, and a Pareto sweep
 - **Engineering**: 352 CPU tests at 97% coverage plus 325 GPU tests, CI on Linux, Windows and
   macOS, and 23 architecture decision records
 
@@ -301,21 +301,39 @@ against fp16 cuBLAS over six layer shapes
 4. **NF4 is the most accurate 4-bit format but the slowest of the three.** Its 16 levels come
    from a tree of selects, and that work is the limit, not memory.
 
-Whole models, greedy decoding from a CUDA graph, 64-token prompt, 128 new tokens. **These
-were measured with the kernels before ADR 0023** and have not been re-measured yet
-([INT4, NF4, MXFP4](results/decode_table_rtx3090_shared.txt),
-[INT3, INT2](results/decode_lowbit_rtx3090_shared.txt)); speed against bf16 in the same run:
+### Speed: whole models decode faster than bf16
 
-| Model | INT4 | NF4 | MXFP4 | INT3 | INT2 |
-|-------|-----:|----:|------:|-----:|-----:|
-| SmolLM2-135M | 0.86x | 0.85x | 0.84x | 0.81x | 0.91x |
-| Qwen2.5-0.5B | 0.92x | 0.91x | 0.91x | 0.79x | **1.04x** |
-| Qwen2.5-1.5B | **1.07x** | 0.98x | **1.06x** | not run | not run |
+Greedy decoding from a CUDA graph (`GraphDecoder`), 64-token prompts, 128 new tokens per
+sequence, round-to-nearest weights at group 64, speed against bf16 in the same run
+([`results/decode_7b_rtx3090_shared.txt`](results/decode_7b_rtx3090_shared.txt),
+[`results/decode_batch_rtx3090_shared.txt`](results/decode_batch_rtx3090_shared.txt)):
 
-Embeddings, norms and attention stay in bf16 and take a fixed share of each step, so a much
-faster layer gives a smaller gain end to end. Graph replay and eager decoding give the same
-tokens in every run. `GraphDecoder(model, max_len, batch_size=8)` decodes several prompts of
-equal length together.
+![Whole-model decoding against bf16](docs/assets/decode_models_rtx3090.png)
+
+| Model | Sequences | bf16 tok/s | INT4 | NF4 | MXFP4 | INT3 | INT2 |
+|-------|----------:|-----------:|-----:|----:|------:|-----:|-----:|
+| SmolLM2-135M | 1 | 316 | 0.92x | 0.87x | 0.90x | 0.89x | 0.92x |
+| Qwen2.5-0.5B | 1 | 273 | 1.07x | 0.99x | 1.07x | 1.04x | 1.08x |
+| Qwen2.5-1.5B | 1 | 144 | 1.36x | 1.09x | 1.29x | 1.24x | 1.38x |
+| **Qwen2.5-7B** | 1 | 47 | **1.77x** | 1.13x | 1.64x | 1.45x | **1.94x** |
+| Qwen2.5-1.5B | 16 | 1,536 | 1.14x | 0.99x | 1.13x | 1.14x | 1.21x |
+| Qwen2.5-7B | 8 | 316 | 1.39x | 0.96x | 1.25x | 1.19x | 1.52x |
+
+1. **The bigger the model, the bigger the gain.** Qwen2.5-7B decodes at 83 tokens/s in INT4
+   against 47 in bf16, and at 92 in INT2, close to twice as fast. In SmolLM2-135M the
+   embeddings, norms and attention, which stay in bf16, take most of each step.
+2. **Batches gain too.** Eight 7B sequences decode 1.39x faster in INT4 (441 against 316
+   tokens/s); before ADR 0023 every batch was slower than bf16.
+3. **INT4 is the choice for speed and quality.** It costs 2.2% perplexity on 7B with GPTQ and
+   decodes 1.77x faster. NF4 is a little more accurate but only 1.13x faster, and INT2 is
+   faster still but not usable without much better calibration.
+4. **Exact.** Graph replay and eager decoding give the same tokens in every run. Against
+   `generate` (another cache and other attention shapes) the tokens part after a near tie.
+5. **A CUDA graph is essential for small models.** Through `generate` every configuration
+   is launch bound: 43 to 50 tokens/s for bf16 and 22 to 26 for every low-bit format.
+
+The [previous decode results](results/decode_table_rtx3090_shared.txt) were measured with the
+kernels before ADR 0023, when only Qwen2.5-1.5B decoded faster than bf16 (1.07x in INT4).
 
 ### Speed: real INT8 W8A8
 
@@ -673,7 +691,7 @@ numbers are deterministic for a given PyTorch version; timings depend on the mac
 ## Limitations
 
 - The fused INT4 kernel reaches at most 45% of peak bandwidth; fp16 cuBLAS reaches 78%.
-- Whole-model decode and prefill speeds were measured before the kernels of ADR 0023.
+- Whole-model prefill speeds were measured before the kernels of ADR 0023.
 - CUDA graph decoding (`GraphDecoder`) is greedy only, with a 16-bit cache, and a batch needs prompts of
   equal length.
 - The INT8 backend is slower than fp16 on small layers at 1 to 16 rows; activations are

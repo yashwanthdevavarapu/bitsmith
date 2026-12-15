@@ -62,6 +62,9 @@ uses Semantic Versioning.
   (`results/table_kernels_rtx3090_shared.*`, `results/decode_table_rtx3090_shared.*`).
 - Qwen2.5-7B results on the full WikiText-2 test split (`results/gpu*_qwen2.5_7b.*`): NF4 +
   GPTQ costs 2.1% perplexity at 3.8x compression.
+- Whole-model decode results with the ADR 0023 kernels for four models and batches of up to
+  16 (`results/decode_batch_rtx3090_shared.*`, `results/decode_7b_rtx3090_shared.*`): Qwen2.5-7B
+  decodes 1.77x faster than bf16 in INT4 and 1.94x in INT2.
 - `GraphDecoder(batch_size=...)` decodes several prompts of equal length together, and
   `scripts/bench_decode.py --batches` times it.
 - `scripts/bench_lowbit.py --schemes` picks the formats to time.

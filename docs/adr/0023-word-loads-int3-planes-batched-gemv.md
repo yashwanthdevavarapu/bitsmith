@@ -61,5 +61,7 @@ Variants that lost, 7B MLP down layer (4096 x 11008):
 - The smallest layer (1536 x 1536) stays at fp16 speed: at under 30 us, launching the two
   kernels takes most of the time.
 - Between 128 and 512 rows INT4 is still slower than fp16 (0.68x to 1.04x).
-- Whole-model decoding has not been measured with these kernels yet. The decode results of ADR
-  0021 and ADR 0022 were measured with the earlier ones.
+- Whole models decode faster than bf16 from a CUDA graph (`results/decode_7b_rtx3090_shared.txt`,
+  `results/decode_batch_rtx3090_shared.txt`): Qwen2.5-7B 1.77x in INT4 and 1.94x in INT2 with
+  one sequence, 1.39x and 1.52x with eight. Qwen2.5-1.5B 1.36x in INT4, from 1.07x with the
+  earlier kernels. SmolLM2-135M stays at 0.87x to 0.92x, as its bf16 layers dominate.
