@@ -22,6 +22,7 @@ Since v0.2.0 (unreleased, see the [changelog](CHANGELOG.md)):
 - GPTQ 3.5x to 15x faster, CUDA graph decoding, a real INT8 W8A8 backend
 - W8A8 prefill 1.1x to 1.4x faster than bf16 on Qwen2.5-1.5B, the first end to end speedup
 - Fused kernels for INT3, INT2, NF4 and MXFP4, and accuracy results for Qwen2.5-7B
+- Qwen2.5-7B decodes 1.77x faster than bf16 in INT4, from a CUDA graph, batches included
 - GPT-2 support (`Conv1D`) and a SmoothQuant that picks its strength per layer
 
 Known gaps, from the [README](README.md#limitations): the fused INT4 kernel reaches at
@@ -74,7 +75,7 @@ Goal: run on more model families and larger sizes.
 | ~~SmoothQuant that cannot make a layer worse~~ done, per-layer search, see ADR 0018 | `area: calibration` |
 | Fold SmoothQuant and AWQ scales into norm layers | `area: calibration` |
 | ~~Results for a 7B model~~ done, Qwen2.5-7B: NF4 + GPTQ costs 2.1% perplexity at 3.8x compression | `area: benchmarks` |
-| Decode speed with the ADR 0023 kernels, batches included, on the small models and on 7B | `area: benchmarks` |
+| ~~Decode speed with the ADR 0023 kernels~~ done, Qwen2.5-7B 1.77x faster than bf16 in INT4 | `area: benchmarks` |
 | AWQ and W8A8 results for the 7B model | `area: benchmarks`, `help wanted` |
 
 ## Always open
