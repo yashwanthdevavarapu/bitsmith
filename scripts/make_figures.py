@@ -491,6 +491,43 @@ def kernel_gain_chart(out_name: str) -> None:
     _save(fig, out_name)
 
 
+def decode_chart(out_name: str) -> None:
+    """Whole-model decoding from a CUDA graph against bf16, one sequence and a batch, per model."""
+    files = [RESULTS / "decode_batch_rtx3090_shared.json", RESULTS / "decode_7b_rtx3090_shared.json"]
+    if not all(f.exists() for f in files):
+        return
+    records = [r for f in files for r in json.loads(f.read_text(encoding="utf-8"))["records"]]
+    gpu = json.loads(files[0].read_text(encoding="utf-8"))["gpu"].replace("NVIDIA GeForce ", "")
+    bf16 = {(r["model"], r["batch"]): r["graph_tok_s"] for r in records if r["weights"] == "bf16"}
+    schemes = ["int4", "nf4", "mxfp4", "int3", "int2"]
+    models = [f"HuggingFaceTB/{GPU_MODELS[0][1]}"] + [f"Qwen/{label}" for _, label in GPU_MODELS[1:]]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.4), sharey=True)
+    for ax, batched in zip(axes, (False, True), strict=True):
+        width = 0.8 / len(models)
+        for i, (model, color) in enumerate(zip(models, MODEL_COLORS, strict=True)):
+            batch = 1 if not batched else max(b for m, b in bf16 if m == model)
+            speed = {
+                r["weights"].split("-")[0]: r["graph_tok_s"] / bf16[model, batch]
+                for r in records
+                if r["model"] == model and r["batch"] == batch and r["weights"] != "bf16"
+            }
+            xs = [j + (i - (len(models) - 1) / 2) * width for j in range(len(schemes))]
+            label = model.split("/")[1] + (f", {batch} sequences" if batched else "")
+            ax.bar(xs, [speed[s] for s in schemes], width=width, color=color, label=label)
+        ax.axhline(1.0, color=INK, linewidth=1)
+        ax.set_xticks(range(len(schemes)))
+        ax.set_xticklabels([s.upper() for s in schemes])
+        ax.set_title("batched" if batched else "one sequence", loc="left", fontsize=11.5)
+        ax.set_axisbelow(True)
+        ax.grid(axis="x", visible=False)
+        ax.legend(loc="upper left", fontsize=8.5)
+    axes[0].set_ylabel("decode speed vs bf16 (CUDA graph)")
+    axes[0].set_ylim(0, 2.4)
+    fig.suptitle(f"Whole-model decoding with the fused kernels, shared {gpu}", x=0.01, ha="left", fontweight="bold")
+    fig.tight_layout()
+    _save(fig, out_name)
+
+
 def kernel_chart(result_file: Path, out_name: str) -> None:
     data = json.loads(result_file.read_text(encoding="utf-8"))
     recs = [r for r in data["records"] if r["rows"] == 1]
@@ -534,6 +571,7 @@ def main() -> None:
     lowbit_chart(RESULTS / "lowbit_kernels_rtx3090_shared.json", "lowbit_kernels_rtx3090.png", ("int4", "int3", "int2"))
     lowbit_chart(RESULTS / "table_kernels_rtx3090_shared.json", "table_kernels_rtx3090.png", ("int4", "nf4", "mxfp4"))
     kernel_gain_chart("kernel_gain_rtx3090.png")
+    decode_chart("decode_models_rtx3090.png")
     clean = RESULTS / "prefill_rtx3090.json"  # an idle GPU run replaces the shared one
     prefill_chart(clean if clean.exists() else RESULTS / "prefill_rtx3090_shared.json", "prefill_rtx3090.png")
     if (RESULTS / "kernels_rtx3090.json").exists():

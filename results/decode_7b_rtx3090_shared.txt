@@ -1,0 +1,15 @@
+Greedy decode on NVIDIA GeForce RTX 3090, 64-token prompts, 128 new tokens per sequence, median of 5
+| model      | weights   | kernel       | batch | generate tok/s | graph tok/s | graph gain | vs bf16 graph | = generate | graph = eager |
+|------------|-----------|--------------|------:|---------------:|------------:|------------|---------------|------------|---------------|
+| Qwen2.5-7B | bf16      | cuBLAS       |     1 |          42.57 |       47.23 | 1.11x      | 1.00x         | 128/128    | yes           |
+| Qwen2.5-7B | bf16      | cuBLAS       |     8 |          325.2 |       316.4 | 0.97x      | 1.00x         | 6/128      | yes           |
+| Qwen2.5-7B | int4-g64  | fused Triton |     1 |          22.55 |       83.45 | 3.70x      | 1.77x         | 0/128      | yes           |
+| Qwen2.5-7B | int4-g64  | fused Triton |     8 |          175.0 |       440.8 | 2.52x      | 1.39x         | 0/128      | yes           |
+| Qwen2.5-7B | nf4-g64   | fused Triton |     1 |          22.57 |       53.55 | 2.37x      | 1.13x         | 26/128     | yes           |
+| Qwen2.5-7B | nf4-g64   | fused Triton |     8 |          173.7 |       302.2 | 1.74x      | 0.96x         | 0/128      | yes           |
+| Qwen2.5-7B | mxfp4-g64 | fused Triton |     1 |          22.67 |       77.29 | 3.41x      | 1.64x         | 32/128     | yes           |
+| Qwen2.5-7B | mxfp4-g64 | fused Triton |     8 |          176.6 |       395.3 | 2.24x      | 1.25x         | 25/128     | yes           |
+| Qwen2.5-7B | int3-g64  | fused Triton |     1 |          22.81 |       68.71 | 3.01x      | 1.45x         | 56/128     | yes           |
+| Qwen2.5-7B | int3-g64  | fused Triton |     8 |          178.0 |       375.8 | 2.11x      | 1.19x         | 0/128      | yes           |
+| Qwen2.5-7B | int2-g64  | fused Triton |     1 |          22.86 |       91.61 | 4.01x      | 1.94x         | 1/128      | yes           |
+| Qwen2.5-7B | int2-g64  | fused Triton |     8 |          177.9 |       480.7 | 2.70x      | 1.52x         | 0/128      | yes           |

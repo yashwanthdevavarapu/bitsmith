@@ -17,6 +17,8 @@ Every file here is produced by a script; nothing is edited by hand.
 | `decode_table_rtx3090_shared.*` | `python scripts/bench_decode.py --schemes int4 nf4 mxfp4 --no-reference` |
 | `fused_kernels_rtx3090_shared.*` | `python scripts/bench_lowbit.py --schemes int4 nf4 mxfp4 int3 int2` |
 | `int4_rows_rtx3090_shared.*` | `python scripts/bench_int4_prefill.py` |
+| `decode_batch_rtx3090_shared.*` | `python scripts/bench_decode.py --schemes int4 nf4 mxfp4 int3 int2 --batches 1 4 16 --no-reference` |
+| `decode_7b_rtx3090_shared.*` | `python scripts/bench_decode.py --models Qwen/Qwen2.5-7B --schemes int4 nf4 mxfp4 int3 int2 --batches 1 8 --no-reference` |
 | `tiny_sweep.*` | `bitsmith sweep` |
 | `cli_sqnr.txt` | `bitsmith sqnr --shape 1024x1024 --outliers 8` |
 | `cli_roofline.txt` | `bitsmith roofline --params 0.5e9` |
@@ -37,7 +39,8 @@ Every file here is produced by a script; nothing is edited by hand.
   utilization); their ratios are more reliable than their absolute times
 - `kernels_*`, `int4_prefill_*`, `lowbit_kernels_*`, `table_kernels_*`, `decode_rtx3090_shared`,
   `decode_lowbit_*`, `decode_table_*` and `prefill_*` were measured with the kernels before ADR
-  0023; `fused_kernels_*` and `int4_rows_*` with the current ones
+  0023; `fused_kernels_*`, `int4_rows_*` and `decode_batch_*`, `decode_7b_*` with the current
+  ones
 - Prefill: 64 calibration sequences of 512 tokens for SmoothQuant, seven interleaved rounds
   of five calls per configuration, perplexity on the first 32k test tokens in 1024-token
   windows
