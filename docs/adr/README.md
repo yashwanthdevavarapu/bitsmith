@@ -28,5 +28,6 @@ Records are immutable once accepted; a later record can supersede an earlier one
 | [0021](0021-fused-int3-int2-kernels.md) | Fused kernels for INT3 and INT2, and one GEMV pass for all rows | Accepted |
 | [0022](0022-nf4-mxfp4-kernels.md) | Fused kernels for NF4 and MXFP4, with the tables in registers | Accepted |
 | [0023](0023-word-loads-int3-planes-batched-gemv.md) | Word loads, INT3 in two bit planes, and a tensor core GEMV for small batches | Accepted |
+| [0024](0024-fold-scales-into-previous-layer.md) | Fold SmoothQuant and AWQ scales into the previous norm or linear layer | Accepted |
 
 New records start from [`template.md`](template.md).

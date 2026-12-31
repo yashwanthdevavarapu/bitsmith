@@ -5,7 +5,7 @@
 ![python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-3776ab)
 ![pytorch](https://img.shields.io/badge/pytorch-2.2%2B-ee4c2c)
 [![CI](https://github.com/yashwanthdevavarapu/bitsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/yashwanthdevavarapu/bitsmith/actions/workflows/ci.yml)
-![tests](https://img.shields.io/badge/tests-352%20CPU%20%2B%20325%20GPU-1baf7a)
+![tests](https://img.shields.io/badge/tests-368%20CPU%20%2B%20325%20GPU-1baf7a)
 ![coverage](https://img.shields.io/badge/coverage-97%25-1baf7a)
 ![types](https://img.shields.io/badge/mypy-clean-2a78d6)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
@@ -29,7 +29,7 @@ real models, and reports what each technique actually costs:
   (Qwen2.5-7B in INT4 decodes 1.77x faster than bf16)
 - **Evaluation**: full WikiText-2 perplexity on models from 135M to 7B parameters, kernel timing against the
   bandwidth roofline, whole-model decode speed, and a Pareto sweep
-- **Engineering**: 352 CPU tests at 97% coverage plus 325 GPU tests, CI on Linux, Windows and
+- **Engineering**: 368 CPU tests at 97% coverage plus 325 GPU tests, CI on Linux, Windows and
   macOS, and 23 architecture decision records
 
 The core library depends only on `torch` and `numpy`.
@@ -479,6 +479,8 @@ torch.save(model.state_dict(), "model-int4.pt")    # packed buffers, not floats
 ```
 
 Other methods: `method="awq"`, and `method="smoothquant", scheme="int8", act_bits=8` for W8A8.
+Add `fold=True` to fold their input scales into the previous norm or linear layer where that
+is exact (ADR 0024), so those layers run without a runtime scale.
 
 **A quantized KV cache**
 
@@ -675,6 +677,7 @@ Recorded in [`docs/adr/`](docs/adr/README.md):
 | [0021](docs/adr/0021-fused-int3-int2-kernels.md) | fused INT3 and INT2 kernels from one tile loader; the GEMV serves all rows and adds split-K sums in a fixed order |
 | [0022](docs/adr/0022-nf4-mxfp4-kernels.md) | fused NF4 and MXFP4 kernels that compute their tables in registers instead of reading them from memory |
 | [0023](docs/adr/0023-word-loads-int3-planes-batched-gemv.md) | weights read as 32-bit words, INT3 as two bit planes, and small batches on tensor cores |
+| [0024](docs/adr/0024-fold-scales-into-previous-layer.md) | SmoothQuant and AWQ scales fold into the previous norm or linear layer, checked exactly |
 
 ## Reproducing everything
 
