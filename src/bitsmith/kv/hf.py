@@ -49,9 +49,9 @@ def _classes() -> tuple[type, type]:
             self.dtype, self.device = key_states.dtype, key_states.device
             self.is_initialized = True
 
-        def update(
-            self, key_states: Tensor, value_states: Tensor, cache_kwargs: dict[str, Any] | None = None
-        ) -> tuple[Tensor, Tensor]:
+        def update(self, key_states: Tensor, value_states: Tensor, *args: Any, **kwargs: Any) -> tuple[Tensor, Tensor]:
+            # extra arguments differ between transformers releases (cache_kwargs, kwargs=...);
+            # the quantized streams need none of them
             if not self.is_initialized:
                 self.lazy_initialization(key_states)
             return self.key_stream.append(key_states), self.value_stream.append(value_states)
@@ -82,7 +82,7 @@ def _classes() -> tuple[type, type]:
 
         @property
         def nbytes(self) -> int:
-            return sum(layer.nbytes for layer in self.layers)  # type: ignore[attr-defined]
+            return sum(layer.nbytes for layer in self.layers)  # type: ignore[attr-defined, union-attr, unused-ignore]
 
     return QuantizedKVLayer, QuantizedKVCache
 
@@ -250,6 +250,7 @@ def run_kv_sweep(
             scheme=weights.scheme,
             group_size=weights.group_size,
             act_bits=weights.act_bits,
+            fold=weights.fold,
         )
         measure(None, weights.label, ref_nll)
     for spec in specs:
