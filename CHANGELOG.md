@@ -84,6 +84,17 @@ uses Semantic Versioning.
 - `scripts/github_bootstrap.py`, which creates the project labels, milestones and starter
   issues on GitHub.
 - Package metadata: license, author and project links.
+- Fold SmoothQuant and AWQ scales into the previous layer (`calibrate_and_quantize(fold=True)`,
+  `bitsmith hf --configs int4+awq+fold`, ADR 0024): layers that read one norm share a scale
+  folded into the norm, and `down_proj` (and `o_proj` without grouped KV heads) fold into the
+  previous projection's rows. Folds are found by hooks and checked exactly with a power of two
+  probe, so a layer that cannot be folded keeps its runtime scale. `ConversionReport.folded`
+  lists the folded layers.
+
+### Fixed
+
+- The quantized KV cache works with transformers 5, which passes extra keyword arguments to
+  `Cache.update`.
 
 ### Changed
 

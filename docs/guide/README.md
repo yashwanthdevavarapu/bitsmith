@@ -238,6 +238,22 @@ columns up by `s = mean|X|^alpha` (normalized) before quantizing, divide activat
 and grid search `alpha` in `[0, 1]` to minimize `||X W^T - (X / s) Q(W s)^T||^2`.
 `alpha = 0` is plain round to nearest, so the search can never lose on its own data.
 
+**Folding the scales** (`fold.py`, ADR 0024, `fold=True`). Stored as is, both methods leave
+a `1 / s` in every layer, multiplied into the input on each forward. When the input comes
+straight from a norm, `norm(x) / s` is the same norm with `weight / s` (and `bias / s`), so
+the division can move into the norm and the layer runs with no scale at all. Every layer
+reading that norm must then share one `s`, searched over their weights side by side: q, k
+and v together, gate and up together. The input of `down_proj` is `act(gate(x)) * up(x)`,
+linear in each output channel of `up_proj`, so its scale goes into `up_proj`'s rows; with
+one KV head per query head, `o_proj`'s scale goes into `v_proj`'s rows the same way.
+
+There is no model graph to read these links from. Hooks on one calibration forward find
+the candidates (a layer whose input is the exact tensor a norm returned; a sibling whose
+output width matches a layer's input width), and each pattern is checked by a probe:
+scale by alternating powers of two, which a real fold leaves bit for bit unchanged, run the
+model again and compare. A GELU in between, a Gemma style `1 + weight` norm or a tied weight
+changes the output, the candidate is dropped and those layers keep their runtime scale.
+
 **GPTQ** (`gptq.py`). Minimize `||X W^T - X Q^T||^2` one column at a time. With
 `H = 2 X^T X / n` and `U` the upper Cholesky factor of `H^-1`, after quantizing column `i`:
 

@@ -73,7 +73,7 @@ Goal: run on more model families and larger sizes.
 |------|--------|
 | ~~Support GPT-2 style `Conv1D` layers in `quantize_model`~~ done, with GPT-2 results | `area: models` |
 | ~~SmoothQuant that cannot make a layer worse~~ done, per-layer search, see ADR 0018 | `area: calibration` |
-| Fold SmoothQuant and AWQ scales into norm layers | `area: calibration` |
+| ~~Fold SmoothQuant and AWQ scales into norm layers~~ done, `fold=True`, checked exactly per model, see ADR 0024 | `area: calibration` |
 | ~~Results for a 7B model~~ done, Qwen2.5-7B: NF4 + GPTQ costs 2.1% perplexity at 3.8x compression | `area: benchmarks` |
 | ~~Decode speed with the ADR 0023 kernels~~ done, Qwen2.5-7B 1.77x faster than bf16 in INT4 | `area: benchmarks` |
 | AWQ and W8A8 results for the 7B model | `area: benchmarks`, `help wanted` |
