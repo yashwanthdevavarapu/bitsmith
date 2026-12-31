@@ -25,6 +25,7 @@ class ConversionReport:
     scheme: str
     converted: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    folded: list[str] = field(default_factory=list)  # input scale folded into the previous layer
     original_bytes: int = 0
     quantized_bytes: int = 0
     n_weights: int = 0
@@ -40,6 +41,7 @@ class ConversionReport:
     def merge(self, other: ConversionReport) -> None:
         self.converted += other.converted
         self.skipped += other.skipped
+        self.folded += other.folded
         self.original_bytes += other.original_bytes
         self.quantized_bytes += other.quantized_bytes
         self.n_weights += other.n_weights

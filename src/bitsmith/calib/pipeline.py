@@ -9,6 +9,10 @@ Two calibration orders are supported (see ADR 0009):
   calibration pass stops as soon as the current block has run.
 * ``sequential=False``: statistics for every layer are captured once from the full
   precision model ("one-shot", ADR 0005). Faster, slightly less accurate.
+
+With ``fold=True``, SmoothQuant and AWQ fold their input scales into the preceding norm or
+linear layer where that is exact (see :mod:`bitsmith.calib.fold` and ADR 0024), so those
+layers run without a runtime input scale. Layers that read the same norm share one scale.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from torch import Tensor, nn
 
 from bitsmith.calib.awq import awq_search
 from bitsmith.calib.capture import LayerStats, collect_activation_stats
+from bitsmith.calib.fold import FoldPlan, fold_norm, fold_product, plan_folds
 from bitsmith.calib.gptq import gptq_quantize, gptq_quantize_table
 from bitsmith.calib.smoothquant import smooth_weight, smoothing_factors, smoothquant_search
 from bitsmith.nn.codecs import TABLE_SCHEMES, TableCodec, make_codec
@@ -75,6 +80,7 @@ def calibrate_and_quantize(
     damp: float = 0.01,
     act_order: bool = True,
     sequential: bool = True,
+    fold: bool = False,
 ) -> ConversionReport:
     if method not in METHODS:
         raise ValueError(f"unknown method {method!r}; choose from {METHODS}")
@@ -88,6 +94,7 @@ def calibrate_and_quantize(
     linearize_conv1d(model)  # GPT-2 style Conv1D layers become nn.Linear before the hooks go in
     names = [n for n in linear_layers(model) if not _excluded(n, exclude)]
     groups = group_by_block(names) if sequential else [("", names)]
+    plan = plan_folds(model, calib[0], names) if fold and method in ("awq", "smoothquant") and calib else None
     report = ConversionReport(scheme=f"{scheme}+{method}")
     for block, layer_names in groups:
         stop = model.get_submodule(block) if (sequential and block) else None
@@ -99,9 +106,21 @@ def calibrate_and_quantize(
             keep_samples=method == "awq" or (method == "smoothquant" and alpha is None),
             stop_after=stop,
         )
-        overrides, qtensors, encoded = _calibrate_layers(
-            model, stats, method, scheme, group_size, alpha=alpha, damp=damp, act_order=act_order, act_bits=act_bits
+        handled, folded = (
+            _fold_layers(model, stats, plan, method, scheme, group_size, alpha, act_bits) if plan else (set(), set())
         )
+        overrides, qtensors, encoded = _calibrate_layers(
+            model,
+            {n: st for n, st in stats.items() if n not in handled},
+            method,
+            scheme,
+            group_size,
+            alpha=alpha,
+            damp=damp,
+            act_order=act_order,
+            act_bits=act_bits,
+        )
+        report.folded += sorted(folded)
         report.merge(
             quantize_model(
                 model,
@@ -118,6 +137,65 @@ def calibrate_and_quantize(
         del stats
     report.skipped = [n for n in linear_layers(model) if _excluded(n, exclude)]
     return report
+
+
+def _shared_scale(
+    method: str,
+    weights: list[Tensor],
+    st: LayerStats,
+    scheme: str,
+    group_size: int,
+    alpha: float | None,
+    act_bits: int | None,
+) -> Tensor | None:
+    """One input scale for layers that read the same input, searched over their weights side by side."""
+    w = torch.cat([x.detach() for x in weights])
+    if method == "awq":
+        return awq_search(w, st.abs_mean, st.samples, scheme=scheme, group_size=group_size).scale
+    if alpha is not None:
+        return smoothing_factors(st.act_absmax, w, alpha)
+    found = smoothquant_search(w, st.act_absmax, st.samples, scheme=scheme, group_size=group_size, act_bits=act_bits)
+    return found.scale
+
+
+def _fold_layers(
+    model: nn.Module,
+    stats: dict[str, LayerStats],
+    plan: FoldPlan,
+    method: str,
+    scheme: str,
+    group_size: int,
+    alpha: float | None,
+    act_bits: int | None,
+) -> tuple[set[str], set[str]]:
+    """Search and fold the scales of this block's foldable layers.
+
+    Returns the layers handled and, among them, those whose scale was folded. A handled
+    layer needs no input scale: its scale was folded, or the search chose none.
+    Norm folds go first, so a layer that is both (``up_proj``) has its columns scaled before
+    its rows; the two commute up to rounding.
+    """
+    done: set[str] = set()
+    folded: set[str] = set()
+    for f in plan.norms:
+        if not all(n in stats and stats[n].n_rows for n in f.layers):
+            continue
+        layers = [cast(nn.Linear, model.get_submodule(n)) for n in f.layers]
+        s = _shared_scale(method, [m.weight for m in layers], stats[f.layers[0]], scheme, group_size, alpha, act_bits)
+        if s is not None:
+            fold_norm(model.get_submodule(f.norm), layers, s)
+            folded.update(f.layers)
+        done.update(f.layers)
+    for p in plan.products:
+        if p.consumer not in stats or p.producer not in stats or not stats[p.consumer].n_rows:
+            continue
+        consumer = cast(nn.Linear, model.get_submodule(p.consumer))
+        s = _shared_scale(method, [consumer.weight], stats[p.consumer], scheme, group_size, alpha, act_bits)
+        if s is not None:
+            fold_product(cast(nn.Linear, model.get_submodule(p.producer)), consumer, s)
+            folded.add(p.consumer)
+        done.add(p.consumer)
+    return done, folded
 
 
 def _calibrate_layers(

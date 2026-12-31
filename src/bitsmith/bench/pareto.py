@@ -27,6 +27,7 @@ class SweepConfig:
     method: str = "rtn"
     group_size: int = 128
     act_bits: int | None = None
+    fold: bool = False  # fold SmoothQuant and AWQ scales into the previous layer (ADR 0024)
 
 
 @dataclass
@@ -155,6 +156,7 @@ def run_sweep(
                 group_size=cfg.group_size,
                 exclude=exclude,
                 act_bits=cfg.act_bits,
+                fold=cfg.fold,
             )
             qbytes = report.quantized_bytes
             sqnrs = []
